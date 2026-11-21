@@ -11,9 +11,11 @@ These are Seren *provider packages* (`a4kScrapers`, EasyNews/`a4kNewsgroups`, Or
 
 | Package | URL |
 |---|---|
-| a4kScrapers | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/a4kScrapers/a4kScrapers-2.99.164.zip` |
+| a4kScrapers | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/a4kScrapers/a4kScrapers-2.99.165.zip` |
 | EasyNews (a4kNewsgroups) | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/a4kNewsgroups/a4kNewsgroups-1.4.14.zip` |
 | Orion | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/Orion/Orion-5.0.1.zip` |
+
+a4kScrapers 2.99.165 hides the DMM (Debrid Media Manager) scraper: debridmediamanager.com now refuses requests from tools and its torrent API needs a paid sponsor key. The scraper file stays in the package and can be listed again if DMM reopens.
 
 4. **EasyNews needs credentials before it'll return anything.** Back in Manage Provider Packages, select `a4kNewsgroups` → **Configure Package** → enter your EasyNews username/password. Orion and a4kScrapers don't need this step.
 
