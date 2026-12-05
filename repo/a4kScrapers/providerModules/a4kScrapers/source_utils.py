@@ -95,6 +95,9 @@ def de_string_size(size):
     try:
         if isinstance(size, int):
             return size
+        if 'TB' in size or 'TiB' in size:
+            size = float(size.replace('TiB', '').replace('TB', '').replace(',', '.'))
+            return int(size * 1024 * 1024)
         if 'GB' in size or 'GiB' in size:
             size = float(size.replace('GB', ''))
             size = int(size * 1024)
@@ -344,6 +347,19 @@ def check_title_match(title_parts, release_title, simple_info, is_special=False)
     else:
         return release_title.startswith(title)
 
+# "S01 Ep08" / "S01 Episode 8" in a clean title is one episode; "S01 Ep01 12" is a range (a pack)
+_EP_WORD_RE = re.compile(r'(?<![a-z0-9])s\d{1,3}\s?(?:ep|episode)\s?\d{1,3}(?!\d)(?!\s(?:to\s)?(?:ep|e)?\s?\d{1,3}(?:\s|$))')
+_EP_WORD_RANGE_RE = re.compile(r'(?<![a-z0-9])s\d{1,3}\s?(?:ep|episode)\s?\d{1,3}\s(?:to\s)?(?:ep|e)?\s?\d{1,3}(?:\s|$)')
+
+def _ep_word_suffixes(season, episode):
+    out = []
+    for s in (season, season.zfill(2)):
+        for e in (episode, episode.zfill(2)):
+            for word in ('ep', 'episode'):
+                for sep in (' %s', ' %s '):
+                    out.append('s%s%s%s' % (s, sep % word, e))
+    return out
+
 def check_episode_number_match(release_title):
     episode_number_match = re.search(r'[+|-|_|.| ]s\d{1,3}[+|-|_|.| ]?e\d{1,3}[+|-|_|.| ]', release_title, re.IGNORECASE)
     if episode_number_match:
@@ -351,6 +367,9 @@ def check_episode_number_match(release_title):
 
     episode_number_match = re.search(r'[+|-|_|.| ]season[+|-|_|.| ]\d+[+|-|_|.| ]episode[+|-|_|.| ]\d+', release_title, re.IGNORECASE)
     if episode_number_match:
+        return True
+
+    if _EP_WORD_RE.search(clean_title(release_title) + ' '):
         return True
 
     return False
@@ -431,6 +450,7 @@ def get_filter_single_episode_fn(simple_info):
       season_episode_fill_full_check,
       season_fill_episode_fill_full_check
     ]
+    suffixes.extend(_ep_word_suffixes(season, episode))
 
     # Add alternative season/episode suffixes for anime cour correction
     alt_season = simple_info.get('alternative_season', '')
@@ -444,10 +464,15 @@ def get_filter_single_episode_fn(simple_info):
             'season %s episode %s' % (alt_season, alt_episode.zfill(2)),
             'season %s episode %s' % (alt_season.zfill(2), alt_episode.zfill(2)),
         ])
+        suffixes.extend(_ep_word_suffixes(alt_season, alt_episode))
 
     regex_pattern = get_regex_pattern(clean_titles, suffixes)
 
     def filter_fn(release_title):
+        if _EP_WORD_RANGE_RE.search(release_title):
+            log('singleepisode]: %s' % release_title, 'notice')
+            return False
+
         if re.match(regex_pattern, release_title):
             return True
 
