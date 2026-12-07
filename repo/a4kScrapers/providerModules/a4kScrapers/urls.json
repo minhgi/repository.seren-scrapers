@@ -18,16 +18,16 @@
           "base": "https://eztvx.to"
         },
         {
-          "base": "https://eztv.ag"
-        },
-        {
           "base": "https://eztv.it"
         },
         {
-          "base": "https://eztv.ch"
+          "base": "https://eztv.ag"
         },
         {
           "base": "https://eztv.li"
+        },
+        {
+          "base": "https://eztv.ch"
         }
       ]
     },
@@ -76,10 +76,10 @@
           "base": "https://movies-api.accel.li"
         },
         {
-          "base": "https://yts.bz"
+          "base": "https://yts.gg"
         },
         {
-          "base": "https://yts.gg"
+          "base": "https://yts.bz"
         }
       ]
     },
@@ -97,13 +97,13 @@
       "search": "/v0/torrents?sid=%s",
       "domains": [
         {
-          "base": "https://stremthru.13377001.xyz"
+          "base": "https://stremthrufortheweebs.midnightignite.me"
         },
         {
           "base": "https://stremthru.stremio.ru"
         },
         {
-          "base": "https://stremthrufortheweebs.midnightignite.me"
+          "base": "https://stremthru.notprod.fyi"
         }
       ]
     },
@@ -111,10 +111,10 @@
       "search": "/dmm/filtered",
       "domains": [
         {
-          "base": "https://zilean.stremio.ru"
+          "base": "https://zileanfortheweebs.midnightignite.me"
         },
         {
-          "base": "https://zileanfortheweebs.midnightignite.me"
+          "base": "https://zilean.stremio.ru"
         }
       ]
     },
@@ -146,16 +146,19 @@
       "search": "/usearch/%s/?field=size&sorder=desc",
       "domains": [
         {
-          "base": "https://kick4ss.com"
+          "base": "https://thekat.cc"
         },
         {
-          "base": "https://thekat.info"
+          "base": "https://kick4ss.com"
         },
         {
           "base": "https://kickasstorrents.id"
         },
         {
-          "base": "https://thekat.cc"
+          "base": "https://kathydra.com"
+        },
+        {
+          "base": "https://thekat.info"
         },
         {
           "base": "https://kkat.net"
@@ -164,16 +167,13 @@
           "base": "https://kickasst.net"
         },
         {
+          "base": "https://kickasstorrents.bz"
+        },
+        {
           "base": "https://kickasshydra.dev"
         },
         {
           "base": "https://kickasshydra.net"
-        },
-        {
-          "base": "https://kathydra.com"
-        },
-        {
-          "base": "https://kickasstorrents.bz"
         }
       ]
     },
@@ -210,19 +210,7 @@
           "base": "https://thekat.info"
         },
         {
-          "base": "https://kickass.id"
-        },
-        {
-          "base": "https://kickass.love"
-        },
-        {
           "base": "https://kickass.name"
-        },
-        {
-          "base": "https://kickass.earth"
-        },
-        {
-          "base": "https://kickass.kim"
         },
         {
           "base": "https://thekat.app"
@@ -231,19 +219,7 @@
           "base": "https://kat.li"
         },
         {
-          "base": "https://kickass.cm"
-        },
-        {
-          "base": "https://kat.how"
-        },
-        {
-          "base": "https://kickass.vc"
-        },
-        {
           "base": "https://kickass2.biz"
-        },
-        {
-          "base": "https://kickass2.st"
         }
       ]
     },
@@ -270,6 +246,9 @@
       "search": "/?t=%s&orderby=seeders",
       "domains": [
         {
+          "base": "https://torrentproject2.org"
+        },
+        {
           "base": "https://torrentproject.cc"
         },
         {
@@ -277,9 +256,6 @@
         },
         {
           "base": "https://torrentproject2.net"
-        },
-        {
-          "base": "https://torrentproject2.org"
         }
       ]
     },
@@ -301,12 +277,9 @@
         }
       ]
     },
-    "torrentgalaxy": {
+    "therarbg": {
       "search": "/get-posts/format:json:keywords:%s",
       "domains": [
-        {
-          "base": "https://torrentgalaxy.one"
-        },
         {
           "base": "https://therarbg.to"
         }
@@ -347,10 +320,10 @@
       "search": "/search?q=%s&qx=1&s=downloads&o=desc",
       "domains": [
         {
-          "base": "https://animetosho.net"
+          "base": "https://animetosho.org"
         },
         {
-          "base": "https://animetosho.org"
+          "base": "https://animetosho.net"
         }
       ]
     },
