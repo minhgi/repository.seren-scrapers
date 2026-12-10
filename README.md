@@ -11,9 +11,11 @@ These are Seren *provider packages* (`a4kScrapers`, EasyNews/`a4kNewsgroups`, Or
 
 | Package | URL |
 |---|---|
-| a4kScrapers | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/a4kScrapers/a4kScrapers-2.99.182.zip` |
+| a4kScrapers | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/a4kScrapers/a4kScrapers-2.99.183.zip` |
 | EasyNews (a4kNewsgroups) | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/a4kNewsgroups/a4kNewsgroups-1.4.14.zip` |
 | Orion | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/Orion/Orion-5.0.1.zip` |
+
+a4kScrapers 2.99.183 rebuilds the nyaa.si scraper to follow its published robots.txt: requests are now spaced 5 seconds apart (nyaa's own Crawl-delay) instead of 1, across Kodi instances too, with fewer total requests per lookup and a hard cap so a slow or blocked nyaa.si costs one request, not a full budget.
 
 a4kScrapers 2.99.182 renames the TorrentGalaxy provider to TheRARBG (its old address torrentgalaxy.one no longer exists, so it already ran on therarbg.to), drops domains that no longer exist, and makes EZTV, YTS, TorZ, Zilean, Kickass2, TorrentProject2 and AnimeTosho try their fastest domain first. Use it with Seren 3.9.317 or newer so TheRARBG keeps its Tier 6 place.
 

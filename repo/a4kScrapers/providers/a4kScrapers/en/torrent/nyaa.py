@@ -1,21 +1,29 @@
 # -*- coding: utf-8 -*-
 """
-Nyaa scraper — Otaku-style OR queries with per-request throttling.
+Nyaa scraper — Otaku-style OR queries, nyaa.si robots.txt compliant.
 
 Uses the same OR query format as Otaku Testing 5.2.x:
   Primary:  show "- 01"|"S01E01"  (sorted by downloads)
-  Batch:    show "Batch"|"Complete Series"|... (richer terms for finished shows)
+  Pack:     show "Batch"|"Complete Series"|"Season N"|"Sxx"|... (also covers
+            plain season packs — "Season N"/"Sxx" are already in this list)
   Alias:    romaji_title "- 01"|"S01E01"
-  Fallback: primary query with no sort — different Nyaa relevance result set
+  Fallback: primary query with no sort, only when the sorted query filled a
+            full result page (different Nyaa relevance result set)
 
-A module-level lock spaces requests ≥ _NYAA_MIN_GAP seconds apart to
-avoid triggering Cloudflare's rate-limiter.  Otaku avoids 429s by making
-fewer total requests via OR syntax — we do the same here.
+nyaa.si robots.txt (User-agent: *): "Crawl-delay: 5", "Disallow: /download".
+Every request this scraper makes (episode AND movie lookups) is spaced
+>= _NYAA_MIN_GAP seconds after the previous one — across threads (module
+lock) and across Kodi plugin processes (timestamp persisted via the a4k
+cache DB, since reuselanguageinvoker is off and each scrape is a fresh
+interpreter). Per-lookup request count is capped at _NYAA_MAX_REQUESTS and
+a scrape stops at the first failed request, so a blocked/slow site costs
+one request, not a full budget. No code path requests "/download".
 
 Patch: Uses alternative_season / alternative_episode from Seren's anime
        enrichment to build correct queries for multi-cour anime.
 """
 
+import json as _json
 import re
 import threading as _threading
 import time as _time
@@ -23,14 +31,21 @@ import time as _time
 from providerModules.a4kScrapers import core
 from providerModules.a4kScrapers import scraper_health as _health
 from providerModules.a4kScrapers.request import _circuit_is_open as _cb_open
+from providerModules.a4kScrapers.utils import database as _db
 
 _SCRAPER_NAME   = 'nyaa'
 _SCRAPER_DOMAIN = 'https://nyaa.si'
 
-# Throttle: space all Nyaa requests from this process ≥ 1.0 s apart
+# nyaa.si robots.txt (User-agent: *): "Crawl-delay: 5", "Disallow: /download".
+# Every request is >= _NYAA_MIN_GAP after the previous one, across threads
+# (module lock) and across Kodi plugin processes (timestamp in the a4k
+# cache DB).
 _nyaa_lock              = _threading.Lock()
 _nyaa_last_request_time = [0.0]
-_NYAA_MIN_GAP           = 1.0   # seconds
+_NYAA_MIN_GAP           = 5.0   # seconds (robots.txt Crawl-delay)
+_NYAA_MAX_REQUESTS      = 5     # hard cap per episode/movie lookup
+_NYAA_PAGE_SIZE         = 75    # rows on one nyaa result page
+_LAST_REQ_KEY           = 'a4k_nyaa_last_request'
 
 # Optional Google-translate mirror (mirrors Otaku's provider.nyaaalt toggle)
 _BASE_URL = 'https://nyaa.si'
@@ -78,31 +93,54 @@ def _anime_fansub_match(raw_title, show_title_variants, target_eps):
     return False
 
 
+def _load_shared_last():
+    """Last nyaa request time persisted across Kodi plugin processes."""
+    try:
+        raw = _db.cache_get(_LAST_REQ_KEY)
+        if isinstance(raw, dict):
+            return float(raw.get('t', 0) or 0)
+        if isinstance(raw, str) and raw:
+            return float(_json.loads(raw).get('t', 0) or 0)
+    except Exception:
+        pass
+    return 0.0
+
+
+def _save_shared_last(t):
+    try:
+        _db.cache_insert(_LAST_REQ_KEY, _json.dumps({'t': t}))
+    except Exception:
+        pass
+
+
 def _throttled_get(request, url):
-    """Rate-limited HTTP GET for Nyaa (shared across all query threads)."""
+    """GET spaced >= _NYAA_MIN_GAP from the previous nyaa request (any thread/process)."""
     with _nyaa_lock:
-        elapsed = _time.time() - _nyaa_last_request_time[0]
-        if elapsed < _NYAA_MIN_GAP:
-            _time.sleep(_NYAA_MIN_GAP - elapsed)
-        _nyaa_last_request_time[0] = _time.time()
+        last = max(_nyaa_last_request_time[0], _load_shared_last())
+        wait = min(_NYAA_MIN_GAP - (_time.time() - last), _NYAA_MIN_GAP)  # cap: clock jumps
+        if wait > 0:
+            _time.sleep(wait)
+        now = _time.time()
+        _nyaa_last_request_time[0] = now
+        _save_shared_last(now)
     return request.get(url)
 
 
 def _fetch(request, query, sort='downloads'):
-    """Fire one Nyaa search and return parsed torrent dicts."""
+    """Fire one Nyaa search. List (maybe empty) on HTTP 200, None on any failure."""
     params = 'f=0&c=1_0&q=%s' % core.quote_plus(query)
     if sort:
         params += '&s=%s&o=desc' % sort
     url = _BASE_URL + '/?' + params
     try:
         resp = _throttled_get(request, url)
-        if resp.status_code != 200:
-            core.tools.log(
-                'a4kScrapers.nyaa: %s response %d' % (url[:80], resp.status_code), 'notice')
-            return []
+        if resp is None or resp.status_code != 200:
+            core.tools.log('a4kScrapers.nyaa: %s response %s'
+                           % (url[:80], getattr(resp, 'status_code', None)), 'notice')
+            return None
         html = resp.text
     except Exception:
-        return []
+        return None
 
     results = []
     # Parse table rows: danger = remake/banned, default = normal, success = trusted
@@ -166,6 +204,41 @@ class sources(core.DefaultSources):
     def __init__(self, *args, **kwargs):
         super(sources, self).__init__(__name__, *args, **kwargs)
 
+    # ── Per-lookup request budget (robots.txt compliance) ──────────────────
+
+    def _nyaa_begin(self):
+        self._nyaa_sent, self._nyaa_ok, self._nyaa_failed = [], 0, False
+        if self._request is not None:
+            self._request.skip_head = True   # no un-throttled HEAD before the GET
+
+    def _nyaa_queries(self, queries):
+        """Fire (query, sort) pairs one by one through the throttle. Stops at the first
+        failure, on cancellation, when the breaker is open, or at _NYAA_MAX_REQUESTS."""
+        out = []
+        for q, sort in queries:
+            if len(self._nyaa_sent) >= _NYAA_MAX_REQUESTS:
+                break
+            if self._cancellation_token.is_cancellation_requested:
+                break
+            if _cb_open(_SCRAPER_DOMAIN):
+                self._nyaa_failed = True
+                break
+            self._nyaa_sent.append(q)
+            items = _fetch(self._request, q, sort)
+            core.tools.log('a4kScrapers.nyaa: query "%s" -> %s'
+                           % (q[:70], 'failed' if items is None else len(items)), 'notice')
+            out.append(items)
+            if items is None:
+                self._nyaa_failed = True
+                break
+            self._nyaa_ok += 1
+        return out
+
+    def _nyaa_http_error(self):
+        # Keeps scraper_health semantics: before, a blocked site failed ~10 requests and
+        # opened the breaker; now we stop after 1, so "all attempts failed" also counts.
+        return _cb_open(_SCRAPER_DOMAIN) or (self._nyaa_failed and self._nyaa_ok == 0)
+
     # ── Public entry point ────────────────────────────────────────────────
 
     def episode(self, simple_info, all_info,
@@ -184,9 +257,10 @@ class sources(core.DefaultSources):
             core.tools.log('a4kScrapers.episode.nyaa: took 0 ms', 'notice')
             return []
 
+        self._nyaa_begin()
         results = self._fetch_episode(simple_info)
 
-        _health.record(_SCRAPER_NAME, had_http_error=_cb_open(_SCRAPER_DOMAIN))
+        _health.record(_SCRAPER_NAME, had_http_error=self._nyaa_http_error())
         elapsed = int((_time.time() - start) * 1000)
         core.tools.log('a4kScrapers.episode.nyaa: %d' % len(results), 'notice')
         core.tools.log('a4kScrapers.episode.nyaa: took %d ms' % elapsed, 'notice')
@@ -194,12 +268,58 @@ class sources(core.DefaultSources):
 
     def movie(self, title, year, imdb_id=None, auto_query=True, **kwargs):
         self.query_type = 'movie'
-        return self._get_scraper(title).movie_query(
-            title, year, imdb_id,
-            caller_name=self._caller_name,
-            auto_query=auto_query,
-            single_query=self._single_query,
-        )
+        start = _time.time()
+
+        if _health.is_blacklisted(_SCRAPER_NAME):
+            core.tools.log('a4kScrapers.movie.nyaa: 0', 'notice')
+            return []
+
+        if isinstance(self._get_scraper(title), core.NoResultsScraper):
+            core.tools.log('a4kScrapers.movie.nyaa: 0', 'notice')
+            return []
+
+        self._nyaa_begin()
+        clean = core.source_utils.clean_title(title)
+        year  = str(year or '')
+        info  = {'query_title': clean, 'year': year, 'imdb_id': imdb_id}
+
+        results = self._movie_classify(
+            self._nyaa_queries([(('%s %s' % (clean, year)).strip(), 'downloads')]), clean, info)
+        if not results and year and not self._nyaa_failed and not self._single_query:
+            results = self._movie_classify(self._nyaa_queries([(clean, 'downloads')]), clean, info)
+
+        _health.record(_SCRAPER_NAME, had_http_error=self._nyaa_http_error())
+        core.tools.log('a4kScrapers.movie.nyaa: %d' % len(results), 'notice')
+        core.tools.log('a4kScrapers.movie.nyaa: took %d ms'
+                       % int((_time.time() - start) * 1000), 'notice')
+        return results
+
+    def _movie_classify(self, batches, clean_title, info):
+        """Dedupe + filter_movie_title across every batch of raw nyaa rows."""
+        seen, out = set(), []
+        for batch in batches:
+            for item in (batch or []):
+                h = item['hash']
+                if h in seen:
+                    continue
+                seen.add(h)
+                rt  = item['title']
+                crt = core.source_utils.clean_release_title_with_simple_info(rt, info)
+                try:
+                    ok = core.source_utils.filter_movie_title(rt, crt, clean_title, info)
+                except Exception:
+                    ok = False
+                if ok:
+                    out.append({
+                        'scraper':       self._caller_name,
+                        'hash':          h,
+                        'package':       'single',
+                        'release_title': core.source_utils.strip_non_ascii_and_unprintable(rt),
+                        'size':          item['size'],
+                        'seeds':         item['seeds'],
+                        'magnet':        item['magnet'],
+                    })
+        return out
 
     # ── Core fetch logic ─────────────────────────────────────────────────
 
@@ -258,17 +378,16 @@ class sources(core.DefaultSources):
                 '"%s-%s"' % (ss_zfill, ep_zfill),
                 '"%s~%s"' % (ss_zfill, ep_zfill),
             ])
-        batch_query = '%s %s' % (show_title, '|'.join(batch_parts))
+        # Covers the old separate season-pack query too: batch_parts already
+        # holds "Season N" and "Sxx".
+        pack_query = '%s %s' % (show_title, '|'.join(batch_parts))
 
-        # Season pack query
-        season_query = '%s "Season %s"|"S%s"' % (show_title, season, ss_zfill)
-
-        # ── Build alias queries ──────────────────────────────────────────
+        # ── Pick one romaji alias ─────────────────────────────────────────
         # For anime: prefer an ASCII romaji title (e.g. "Sousou no Frieren")
         # over accented variants ("Sōsō no Furīren" → "soso no furiren"
         # after clean_title, which nobody indexes).  Also skip aliases that
-        # share the same first word as the English show_title.
-        alias_queries = []
+        # share the same first word as the English show_title. (Still
+        # matches multi-cour titles like "Romaji 2nd Season - 02".)
         best_romaji = None
         show_first_word = show_title.split()[0] if show_title else ''
 
@@ -282,7 +401,6 @@ class sources(core.DefaultSources):
                 if is_anime and ca_first == show_first_word:
                     continue
                 best_romaji = ca
-                alias_queries.append(('%s %s' % (ca, ep_or), 'downloads'))
                 break
         # Pass 2 fallback: any alias with a different first word
         if not best_romaji:
@@ -293,50 +411,24 @@ class sources(core.DefaultSources):
                     if is_anime and ca_first == show_first_word:
                         continue
                     best_romaji = ca
-                    alias_queries.append(('%s %s' % (ca, ep_or), 'downloads'))
                     break
 
-        # For anime with cour correction: add season-qualified title queries
-        # e.g. "sousou no frieren season 2" or "sousou no frieren 2nd season"
-        if is_anime and alt_season and int(alt_season) > 1:
-            s_num = int(alt_season)
-            base_titles = [best_romaji] if best_romaji else []
-            base_titles.append(show_title)
-            for bt in base_titles:
-                sq1 = '%s season %d %s' % (bt, s_num, ep_or)
-                sq2 = '%s %s season %s' % (bt, _ordinal(s_num), ep_or)
-                alias_queries.append((sq1, 'downloads'))
-                alias_queries.append((sq2, 'downloads'))
-            # Also search season-qualified batch
-            if best_romaji:
-                alias_queries.append(('%s season %d "Batch"|"Complete Series"' % (best_romaji, s_num), 'seeders'))
-
-        # ── Fire queries sequentially (throttled) — Otaku-style low volume ─
-        # Nyaa's Cloudflare rate-limits burst traffic; sequential + throttle
-        # beats parallel for reliability on this site.
-        all_raw = []
-        queries = [(primary_query, 'downloads'), (batch_query, 'seeders'),
-                   (season_query, 'seeders')]
-        queries.extend(alias_queries)
-
-        # Show-level broad search (Otaku's get_show_sources pattern):
-        # just the title, no episode filter — catches batch packs, complete
-        # series, and releases without episode numbers in the title.
-        if is_anime and best_romaji:
-            queries.append((best_romaji, 'downloads'))
-        queries.append((show_title, 'downloads'))
-
-        # Unsorted fallback — Nyaa's relevance ranking returns a different result
-        # set than sorted queries, often surfacing releases the sorted view misses.
-        queries.append((primary_query, None))
-
-        for q, sort in queries:
-            if self._cancellation_token.is_cancellation_requested:
-                break
-            items = _fetch(self._request, q, sort)
-            core.tools.log(
-                'a4kScrapers.nyaa: query "%s" → %d' % (q[:70], len(items)), 'notice')
-            all_raw.extend(items)
+        # ── Fire a capped set of queries, sequentially, through the shared
+        # robots.txt throttle: primary, optional romaji alias, pack, one
+        # show-level broad search, and the unsorted fallback only when the
+        # sorted primary filled a full result page (otherwise it returns
+        # the same rows in a different order).
+        broad = best_romaji if (is_anime and best_romaji) else show_title
+        queries = [(primary_query, 'downloads')]
+        if best_romaji:
+            queries.append(('%s %s' % (best_romaji, ep_or), 'downloads'))
+        queries.append((pack_query, 'seeders'))
+        queries.append((broad, 'downloads'))       # show-level: packs without ep numbers
+        batches = self._nyaa_queries(queries)
+        if (batches and batches[0] is not None and len(batches[0]) >= _NYAA_PAGE_SIZE
+                and not self._nyaa_failed):
+            batches += self._nyaa_queries([(primary_query, None)])
+        all_raw = [it for b in batches if b for it in b]
 
         # ── Deduplicate and classify ────────────────────────────────────────
         seen_hashes = set()
