@@ -42,6 +42,12 @@ _CJK_RE = re.compile(r"[　-鿿豈-﫿가-힯]")
 # Maximum alias queries added per search (keeps wall-clock time bounded)
 _MAX_ALIAS_QUERIES = 3
 
+# After this many seconds into a search, extra queries (bare E-number, aliases) are skipped once
+# the first query has produced results. Keeps Easynews inside Seren's pre-scrape / early-tier window.
+_EXTRA_QUERY_BUDGET = 8.0
+# (connect, read) timeout in seconds for one search request
+_REQUEST_TIMEOUT = (5, 15)
+
 
 class sources:
     def __init__(self):
@@ -51,6 +57,7 @@ class sources:
         self.query_link = f"{self.base_link}{self.search_link}"
         self.auth = self._get_auth()
         self.start_time = 0
+        self._is_episode = False
         self.sort_params = {
             "s1": "relevance",
             "s1d": "-",
@@ -118,7 +125,7 @@ class sources:
             self.query_link,
             params=params,
             headers=self.auth,
-            timeout=20,
+            timeout=_REQUEST_TIMEOUT,
         ).json()
 
         down_url = results.get("downURL")
@@ -186,14 +193,26 @@ class sources:
             "headers": self.auth,
             "filetype": ext,
         }
+        if self._is_episode:
+            # An episode file is a single episode, not a pack. Without this Seren ranks it below every
+            # season pack (package sort key 0) and treats it as an unknown package type.
+            source["package"] = "single"
         return source
 
-    def _run_queries(self, queries, simple_info):
-        """Run queries sequentially; return deduplicated sources list."""
-        seen_urls = set()
-        results = []
+    def _run_queries(self, queries, simple_info, results):
+        """Run queries sequentially, appending deduplicated sources to the caller's `results` list.
 
-        for q in queries:
+        Appending into the caller's list means a cancelled scrape (PreemptiveCancellation) still returns
+        every source collected before the cancellation."""
+        seen_urls = {r["url"] for r in results}
+
+        for index, q in enumerate(queries):
+            if index and results and time.time() - self.start_time > _EXTRA_QUERY_BUDGET:
+                common.log(
+                    f"a4kNewsgroups.easynews: budget reached, skipped {len(queries) - index} extra queries",
+                    "info",
+                )
+                break
             try:
                 down_url, dl_farm, dl_port, files = self._make_query(q)
                 for item in files:
@@ -232,6 +251,7 @@ class sources:
 
     def episode(self, simple_info, info, **kwargs):
         self.start_time = time.time()
+        self._is_episode = True
         sources = []
         if not self.auth:
             return self._return_results("episode", sources, preemptive=None)
@@ -260,7 +280,7 @@ class sources:
         queries.extend(self._alias_queries(show_title, aliases, season_ep))
 
         try:
-            sources = self._run_queries(queries, simple_info)
+            self._run_queries(queries, simple_info, sources)
         except PreemptiveCancellation:
             return self._return_results("episode", sources, preemptive=True)
 
@@ -268,6 +288,7 @@ class sources:
 
     def movie(self, title, year, imdb, simple_info=None, info=None, **kwargs):
         self.start_time = time.time()
+        self._is_episode = False
         sources = []
         if not self.auth:
             return self._return_results("movie", sources, preemptive=None)
@@ -281,7 +302,7 @@ class sources:
         queries.extend(self._alias_queries(title, aliases, year))
 
         try:
-            sources = self._run_queries(queries, _si)
+            self._run_queries(queries, _si, sources)
             if not sources:
                 # Last-resort: title only, no year (original fallback behaviour)
                 down_url, dl_farm, dl_port, files = self._make_query(title)
@@ -293,6 +314,19 @@ class sources:
             return self._return_results("movie", sources, preemptive=True)
 
         return self._return_results("movie", sources)
+
+    @staticmethod
+    def _bracket_prefixed(post_title, cleaned_title_part, title):
+        """True when the text before the show title is only a leading [group] / (tag) block of the raw post title.
+
+        "[ZECHS] Show" cleans to "zechs show"; "Real PD Kansas City" cleans to "real pd kansas city" and must not
+        be accepted for the alias "Kansas City" just because it ends with it.
+        """
+        if not cleaned_title_part.endswith(" " + title):
+            return False
+        prefix = cleaned_title_part[: -(len(title) + 1)].strip()
+        lead = re.match(r"^\s*(?:[\[(][^\])]*[\])][\s._-]*)+", post_title or "")
+        return bool(lead) and bool(prefix) and clean_title(lead.group(0)) == prefix
 
     @staticmethod
     def title_check(post_title, simple_info):
@@ -338,7 +372,7 @@ class sources:
                     show_title_bare = m.group(1).rstrip()
                     ep_bare = int(m.group(2))
                     if not any(
-                        show_title_bare == t or (t and show_title_bare.endswith(' ' + t))
+                        show_title_bare == t or (t and sources._bracket_prefixed(post_title, show_title_bare, t))
                         for t in titles_cleaned
                     ):
                         return False
@@ -378,7 +412,7 @@ class sources:
             # endswith fix: handles group-prefixed titles like "[ZECHS] Show" →
             # "zechs show", where show_title.endswith(" show") identifies the show.
             if not any(
-                show_title == t or (t and show_title.endswith(' ' + t))
+                show_title == t or (t and sources._bracket_prefixed(post_title, show_title, t))
                 for t in titles_cleaned
             ):
                 return False
