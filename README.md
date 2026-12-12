@@ -11,9 +11,11 @@ These are Seren *provider packages* (`a4kScrapers`, EasyNews/`a4kNewsgroups`, Or
 
 | Package | URL |
 |---|---|
-| a4kScrapers | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/a4kScrapers/a4kScrapers-2.99.185.zip` |
+| a4kScrapers | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/a4kScrapers/a4kScrapers-2.99.186.zip` |
 | EasyNews (a4kNewsgroups) | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/a4kNewsgroups/a4kNewsgroups-1.4.17.zip` |
 | Orion | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/Orion/Orion-5.0.1.zip` |
+
+a4kScrapers 2.99.186 adds a Tokyo Toshokan scraper (anime only). It searches tokyotosho.se, falls back to tokyo-tosho.net, and then to the tokyotosho.info RSS feed, which gives no seeder counts. Seren 3.9.327 or later runs it in the anime tier.
 
 a4kScrapers 2.99.185 makes the nyaa.si scraper fall back automatically to a mirror (nyaa-si.translate.goog) when nyaa.si itself cannot be reached, for example when a router or network filter blocks the secure connection to nyaa.si. A mirror that worked is remembered for 6 hours, then nyaa.si is tried first again.
 

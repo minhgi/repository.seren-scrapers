@@ -285,6 +285,21 @@
         }
       ]
     },
+    "tokyotosho": {
+      "search": "/search.php?terms=%s",
+      "domains": [
+        {
+          "base": "https://www.tokyotosho.se"
+        },
+        {
+          "base": "https://www.tokyo-tosho.net"
+        },
+        {
+          "base": "https://www.tokyotosho.info",
+          "search": "/rss.php?terms=%s"
+        }
+      ]
+    },
     "torlock": {
       "search": "/torznab/api?t={{category}}&q=%s",
       "cat_movie": "movie",
