@@ -168,7 +168,7 @@ def _fetch(query, cancel_token):
         try:
             response = _throttled_get(url)
             text = response.text or ''
-            marker = 'class="listing"' if kind == 'html' else '<rss'
+            marker = 'class="listing"' if kind == 'html' else '</rss>'  # no hits: closing tags only
             if response.status_code != 200:
                 reason = 'status %s' % response.status_code
             elif marker not in text:
