@@ -18,6 +18,10 @@ cache DB, since reuselanguageinvoker is off and each scrape is a fresh
 interpreter). Per-lookup request count is capped at _NYAA_MAX_REQUESTS and
 a scrape stops at the first failed request, so a blocked/slow site costs
 one request, not a full budget. No code path requests "/download".
+If a request to nyaa.si fails, the same query is retried once through the
+Google Translate proxy (nyaa-si.translate.goog, same HTML); a success there
+is remembered for 6 h so later queries go to the proxy first (some networks
+break the TLS handshake to nyaa.si directly; the proxy is unaffected).
 
 Patch: Uses alternative_season / alternative_episode from Seren's anime
        enrichment to build correct queries for multi-cour anime.
@@ -47,8 +51,16 @@ _NYAA_MAX_REQUESTS      = 5     # hard cap per episode/movie lookup
 _NYAA_PAGE_SIZE         = 75    # rows on one nyaa result page
 _LAST_REQ_KEY           = 'a4k_nyaa_last_request'
 
-# Optional Google-translate mirror (mirrors Otaku's provider.nyaaalt toggle)
 _BASE_URL = 'https://nyaa.si'
+# Google Translate proxy of nyaa.si: same HTML, same parser. Used automatically
+# when a request to nyaa.si fails (some networks break its TLS handshake).
+_MIRROR_DOMAIN = 'https://nyaa-si.translate.goog'          # == request._get_domain(mirror url)
+_MIRROR_QUERY  = '&_x_tr_sl=es&_x_tr_tl=en&_x_tr_hl=en'
+_MIRROR_PAGE_MARKER = ':: Nyaa<'  # real nyaa.si page title suffix (results or 0 results);
+                                  # absent on a Google interstitial/consent page
+_ROUTE_KEY     = 'a4k_nyaa_mirror_since'
+_ROUTE_TTL     = 6 * 3600   # seconds the mirror stays first after a direct failure
+_use_mirror    = [False]
 
 
 # ── Anime fansub fallback helpers ────────────────────────────────────────
@@ -126,20 +138,84 @@ def _throttled_get(request, url):
     return request.get(url)
 
 
+def _mirror_first():
+    """True when a successful mirror fallback inside the last _ROUTE_TTL means
+    later queries should try the mirror before nyaa.si directly."""
+    if _use_mirror[0]:
+        return True
+    try:
+        raw = _db.cache_get(_ROUTE_KEY)
+        if isinstance(raw, str) and raw:
+            raw = _json.loads(raw)
+        t = float(raw.get('t', 0) or 0) if isinstance(raw, dict) else 0.0
+    except Exception:
+        t = 0.0
+    if t and 0 <= _time.time() - t < _ROUTE_TTL:
+        _use_mirror[0] = True
+    return _use_mirror[0]
+
+
+def _remember_route(mirror):
+    _use_mirror[0] = mirror
+    try:
+        _db.cache_insert(_ROUTE_KEY, _json.dumps({'t': _time.time() if mirror else 0}))
+    except Exception:
+        pass
+
+
+def _routes_open():
+    """True when both nyaa.si and the mirror have their circuit breaker open."""
+    return _cb_open(_SCRAPER_DOMAIN) and _cb_open(_MIRROR_DOMAIN)
+
+
+class _Cancelled(Exception):
+    """Internal signal: the scrape was cancelled mid-request, stop entirely
+    (do not try the other route)."""
+    pass
+
+
+def _get_html(request, url, mirror=False):
+    try:
+        resp = _throttled_get(request, url)
+    except Exception as e:
+        if 'PreemptiveCancellation' in str(e):
+            raise _Cancelled()
+        return None
+    if resp is None or resp.status_code != 200:
+        core.tools.log('a4kScrapers.nyaa: %s response %s'
+                       % (url[:80], getattr(resp, 'status_code', None)), 'notice')
+        return None
+    html = resp.text
+    if mirror and _MIRROR_PAGE_MARKER not in html:
+        core.tools.log('a4kScrapers.nyaa: mirror served a non-nyaa page (interstitial?)', 'notice')
+        return None
+    return html
+
+
 def _fetch(request, query, sort='downloads'):
     """Fire one Nyaa search. List (maybe empty) on HTTP 200, None on any failure."""
     params = 'f=0&c=1_0&q=%s' % core.quote_plus(query)
     if sort:
         params += '&s=%s&o=desc' % sort
-    url = _BASE_URL + '/?' + params
+
+    mirror_first = _mirror_first()
+    html = None
     try:
-        resp = _throttled_get(request, url)
-        if resp is None or resp.status_code != 200:
-            core.tools.log('a4kScrapers.nyaa: %s response %s'
-                           % (url[:80], getattr(resp, 'status_code', None)), 'notice')
-            return None
-        html = resp.text
-    except Exception:
+        for mirror in ((True, False) if mirror_first else (False, True)):
+            if _cb_open(_MIRROR_DOMAIN if mirror else _SCRAPER_DOMAIN):
+                continue
+            url = (_MIRROR_DOMAIN + '/?' + params + _MIRROR_QUERY) if mirror else (_BASE_URL + '/?' + params)
+            html = _get_html(request, url, mirror=mirror)
+            if html is not None:
+                if mirror != mirror_first:
+                    _remember_route(mirror)
+                if mirror:
+                    core.tools.log('a4kScrapers.nyaa: answered via translate mirror', 'notice')
+                break
+            core.tools.log('a4kScrapers.nyaa: %s route failed' % ('mirror' if mirror else 'direct'), 'notice')
+    except _Cancelled:
+        return None
+    if html is None:
         return None
 
     results = []
@@ -220,7 +296,7 @@ class sources(core.DefaultSources):
                 break
             if self._cancellation_token.is_cancellation_requested:
                 break
-            if _cb_open(_SCRAPER_DOMAIN):
+            if _routes_open():
                 self._nyaa_failed = True
                 break
             self._nyaa_sent.append(q)
@@ -237,7 +313,10 @@ class sources(core.DefaultSources):
     def _nyaa_http_error(self):
         # Keeps scraper_health semantics: before, a blocked site failed ~10 requests and
         # opened the breaker; now we stop after 1, so "all attempts failed" also counts.
-        return _cb_open(_SCRAPER_DOMAIN) or (self._nyaa_failed and self._nyaa_ok == 0)
+        # Both nyaa.si and the mirror have independent breakers; a mirror success is a
+        # real success (self._nyaa_ok counts it), so only count a failure when both
+        # routes are blocked or every attempt in this lookup failed.
+        return _routes_open() or (self._nyaa_failed and self._nyaa_ok == 0)
 
     # ── Public entry point ────────────────────────────────────────────────
 

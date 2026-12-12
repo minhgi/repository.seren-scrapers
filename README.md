@@ -11,9 +11,11 @@ These are Seren *provider packages* (`a4kScrapers`, EasyNews/`a4kNewsgroups`, Or
 
 | Package | URL |
 |---|---|
-| a4kScrapers | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/a4kScrapers/a4kScrapers-2.99.184.zip` |
+| a4kScrapers | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/a4kScrapers/a4kScrapers-2.99.185.zip` |
 | EasyNews (a4kNewsgroups) | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/a4kNewsgroups/a4kNewsgroups-1.4.17.zip` |
 | Orion | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/Orion/Orion-5.0.1.zip` |
+
+a4kScrapers 2.99.185 makes the nyaa.si scraper fall back automatically to a mirror (nyaa-si.translate.goog) when nyaa.si itself cannot be reached, for example when a router or network filter blocks the secure connection to nyaa.si. A mirror that worked is remembered for 6 hours, then nyaa.si is tried first again.
 
 a4kScrapers 2.99.184 fixes the Knaben scraper crashing with an AttributeError when its first request failed (it now returns nothing, like any other failed lookup), and restores the folder entries inside the zip that the 2.99.183 zip was missing, which made Seren's automatic update to 2.99.183 fail with a KeyError for meta.json. It also contains everything in 2.99.183.
 
