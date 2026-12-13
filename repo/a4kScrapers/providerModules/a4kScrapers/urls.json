@@ -242,23 +242,6 @@
         }
       ]
     },
-    "torrentproject2": {
-      "search": "/?t=%s&orderby=seeders",
-      "domains": [
-        {
-          "base": "https://torrentproject2.org"
-        },
-        {
-          "base": "https://torrentproject.cc"
-        },
-        {
-          "base": "https://torrentproject2.com"
-        },
-        {
-          "base": "https://torrentproject2.net"
-        }
-      ]
-    },
     "torrentscsv": {
       "search": "/service/search?q=%s&size=50",
       "domains": [
@@ -307,14 +290,6 @@
       "domains": [
         {
           "base": "https://www.torlock.com"
-        }
-      ]
-    },
-    "torrentdownload": {
-      "search": "/search?q=%s",
-      "domains": [
-        {
-          "base": "https://www.torrentdownload.info"
         }
       ]
     },
