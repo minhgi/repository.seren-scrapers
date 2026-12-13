@@ -11,9 +11,11 @@ These are Seren *provider packages* (`a4kScrapers`, EasyNews/`a4kNewsgroups`, Or
 
 | Package | URL |
 |---|---|
-| a4kScrapers | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/a4kScrapers/a4kScrapers-2.99.188.zip` |
+| a4kScrapers | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/a4kScrapers/a4kScrapers-2.99.191.zip` |
 | EasyNews (a4kNewsgroups) | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/a4kNewsgroups/a4kNewsgroups-1.4.17.zip` |
 | Orion | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/Orion/Orion-5.0.1.zip` |
+
+a4kScrapers 2.99.189 to 2.99.191 send fewer requests to the sites: Nyaa three searches per episode, Torlock at most three at one a second, 1337x one every two seconds (stopping when refused), Kickass2 at most five per run, and no more unlimited retries when a site answers with error 500.
 
 a4kScrapers 2.99.188 removes the TorrentDownload and TorrentProject2 scrapers: TorrentDownload now answers searches with a Cloudflare check, and TorrentProject2's sites redirect elsewhere or do not answer.
 

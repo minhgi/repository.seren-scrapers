@@ -369,7 +369,7 @@ class Request(object):
                   self.exc_msg = 'request timed out'
               else:
                   self.exc_msg = 'failed - %s' % redact(exc)
-            elif 'response status code 500' in self.exc_msg:
+            elif 'response status code 500' in self.exc_msg and cf_retries > 0:
                   cf_retries -= 1
                   return self._request_core(request, sequental, cf_retries)
 

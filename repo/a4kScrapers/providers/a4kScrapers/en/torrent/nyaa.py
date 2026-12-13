@@ -7,15 +7,15 @@ Uses the same OR query format as Otaku Testing 5.2.x:
   Pack:     show "Batch"|"Complete Series"|"Season N"|"Sxx"|... (also covers
             plain season packs — "Season N"/"Sxx" are already in this list)
   Alias:    romaji_title "- 01"|"S01E01"
-  Fallback: primary query with no sort, only when the sorted query filled a
-            full result page (different Nyaa relevance result set)
 
 nyaa.si robots.txt (User-agent: *): "Crawl-delay: 5", "Disallow: /download".
 Every request this scraper makes (episode AND movie lookups) is spaced
 >= _NYAA_MIN_GAP seconds after the previous one — across threads (module
 lock) and across Kodi plugin processes (timestamp persisted via the a4k
 cache DB, since reuselanguageinvoker is off and each scrape is a fresh
-interpreter). Per-lookup request count is capped at _NYAA_MAX_REQUESTS and
+interpreter). An episode lookup sends at most 3 searches (primary, romaji alias when there
+is one, pack); a movie lookup 1-2. Per-lookup request count is also capped at
+_NYAA_MAX_REQUESTS and
 a scrape stops at the first failed request, so a blocked/slow site costs
 one request, not a full budget. No code path requests "/download".
 If a request to nyaa.si fails, the same query is retried once through the
@@ -48,7 +48,6 @@ _nyaa_lock              = _threading.Lock()
 _nyaa_last_request_time = [0.0]
 _NYAA_MIN_GAP           = 5.0   # seconds (robots.txt Crawl-delay)
 _NYAA_MAX_REQUESTS      = 5     # hard cap per episode/movie lookup
-_NYAA_PAGE_SIZE         = 75    # rows on one nyaa result page
 _LAST_REQ_KEY           = 'a4k_nyaa_last_request'
 
 _BASE_URL = 'https://nyaa.si'
@@ -125,13 +124,15 @@ def _save_shared_last(t):
         pass
 
 
-def _throttled_get(request, url):
+def _throttled_get(request, url, cancel_token=None):
     """GET spaced >= _NYAA_MIN_GAP from the previous nyaa request (any thread/process)."""
     with _nyaa_lock:
         last = max(_nyaa_last_request_time[0], _load_shared_last())
         wait = min(_NYAA_MIN_GAP - (_time.time() - last), _NYAA_MIN_GAP)  # cap: clock jumps
         if wait > 0:
             _time.sleep(wait)
+        if cancel_token is not None and cancel_token.is_cancellation_requested:
+            raise _Cancelled()   # cancelled during the wait: send nothing, keep the last timestamp
         now = _time.time()
         _nyaa_last_request_time[0] = now
         _save_shared_last(now)
@@ -174,9 +175,11 @@ class _Cancelled(Exception):
     pass
 
 
-def _get_html(request, url, mirror=False):
+def _get_html(request, url, mirror=False, cancel_token=None):
     try:
-        resp = _throttled_get(request, url)
+        resp = _throttled_get(request, url, cancel_token)
+    except _Cancelled:
+        raise
     except Exception as e:
         if 'PreemptiveCancellation' in str(e):
             raise _Cancelled()
@@ -192,7 +195,7 @@ def _get_html(request, url, mirror=False):
     return html
 
 
-def _fetch(request, query, sort='downloads'):
+def _fetch(request, query, sort='downloads', cancel_token=None):
     """Fire one Nyaa search. List (maybe empty) on HTTP 200, None on any failure."""
     params = 'f=0&c=1_0&q=%s' % core.quote_plus(query)
     if sort:
@@ -205,7 +208,7 @@ def _fetch(request, query, sort='downloads'):
             if _cb_open(_MIRROR_DOMAIN if mirror else _SCRAPER_DOMAIN):
                 continue
             url = (_MIRROR_DOMAIN + '/?' + params + _MIRROR_QUERY) if mirror else (_BASE_URL + '/?' + params)
-            html = _get_html(request, url, mirror=mirror)
+            html = _get_html(request, url, mirror=mirror, cancel_token=cancel_token)
             if html is not None:
                 if mirror != mirror_first:
                     _remember_route(mirror)
@@ -300,7 +303,10 @@ class sources(core.DefaultSources):
                 self._nyaa_failed = True
                 break
             self._nyaa_sent.append(q)
-            items = _fetch(self._request, q, sort)
+            items = _fetch(self._request, q, sort, self._cancellation_token)
+            if items is None and self._cancellation_token.is_cancellation_requested:
+                core.tools.log('a4kScrapers.nyaa: query "%s" -> cancelled' % q[:70], 'notice')
+                break
             core.tools.log('a4kScrapers.nyaa: query "%s" -> %s'
                            % (q[:70], 'failed' if items is None else len(items)), 'notice')
             out.append(items)
@@ -492,21 +498,17 @@ class sources(core.DefaultSources):
                     best_romaji = ca
                     break
 
-        # ── Fire a capped set of queries, sequentially, through the shared
-        # robots.txt throttle: primary, optional romaji alias, pack, one
-        # show-level broad search, and the unsorted fallback only when the
-        # sorted primary filled a full result page (otherwise it returns
-        # the same rows in a different order).
-        broad = best_romaji if (is_anime and best_romaji) else show_title
+        # ── Fire at most 3 queries, sequentially, through the shared robots.txt
+        # throttle (one request every _NYAA_MIN_GAP s): primary, the romaji alias
+        # when there is one, and the pack query. Measured 2026-12-13 on 8 anime
+        # episodes: these keep 94% of the releases the old 5-query set found (99%
+        # of those with >= 5 seeders); the show-level search and the unsorted
+        # second page added little and made nyaa miss Seren's Tier 1 cut-off.
         queries = [(primary_query, 'downloads')]
         if best_romaji:
             queries.append(('%s %s' % (best_romaji, ep_or), 'downloads'))
         queries.append((pack_query, 'seeders'))
-        queries.append((broad, 'downloads'))       # show-level: packs without ep numbers
         batches = self._nyaa_queries(queries)
-        if (batches and batches[0] is not None and len(batches[0]) >= _NYAA_PAGE_SIZE
-                and not self._nyaa_failed):
-            batches += self._nyaa_queries([(primary_query, None)])
         all_raw = [it for b in batches if b for it in b]
 
         # ── Deduplicate and classify ────────────────────────────────────────

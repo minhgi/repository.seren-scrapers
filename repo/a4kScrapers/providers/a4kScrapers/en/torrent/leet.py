@@ -4,23 +4,18 @@ import re
 import threading
 import time
 
-from collections import deque
 from providerModules.a4kScrapers import core
+from providerModules.a4kScrapers.polite import PoliteRequest
 
 # 1337x.la is a 1337x look-alike that answers a4k's TLS-impersonating requests, but its search matches
-# ANY word of the query (so "the dark knight 2008" returns whatever contains "the"). The pacing below is
-# kept from the 1337xx.to version of this scraper, which rate-limited at ~8 requests in ~10 s (HTTP 429).
+# ANY word of the query (so "the dark knight 2008" returns whatever contains "the"). The 1337xx.to version of
+# this scraper rate-limited at ~8 requests in ~10 s (HTTP 429).
 # The real 1337x domains (1337x.to, 1337xx.to, ...) sit behind a Cloudflare challenge.
 #
 # So: search for the single most distinctive word of the query inside the Movies/TV category (sorted by
 # seeders), pull a few pages of that pool, and let the core scraper's own title/year/episode filters pick
-# the right releases out of it. Every request made by this scraper goes through a shared pacer so the
-# limiter is never tripped (a 429 counts toward a4kScrapers' per-domain circuit breaker).
-
-_PACE_MAX_REQUESTS = 6
-_PACE_WINDOW_SECONDS = 10.5
-_pace_lock = threading.Lock()
-_pace_times = {}
+# the right releases out of it. 1337x publishes no request limit and answers 429 to bursts, so requests
+# go one every 2 s (held across searches) and stop at the first 429 (PoliteRequest).
 
 _MAX_POOL_PAGES = 3
 _ROWS_PER_PAGE = 20
@@ -33,40 +28,6 @@ _pool = {}
 _STOP_WORDS = {'the', 'and', 'of', 'a', 'an', 'in', 'on', 'to', 'for', 'at', 'by', 'vs', 'with', 'from', 'part', 'chapter', 'vol', 'volume'}
 _MARKER_WORDS = {'season', 'complete', 'batch', 'pack', 'episode'}
 _MARKER_RE = re.compile(r'\bs\d{1,2}e\d{1,3}\b|\bs\d{1,2}\b|\bseason\s*\d+\b|\b(?:19|20)\d{2}\b')
-
-
-def _pace(url):
-    # one window per host: a dead or blocked fallback domain must not eat the working domain's request budget
-    host = re.sub(r'^https?://', '', url).split('/')[0].lower()
-
-    with _pace_lock:
-        times = _pace_times.setdefault(host, deque())
-        now = time.time()
-        while times and now - times[0] > _PACE_WINDOW_SECONDS:
-            times.popleft()
-
-        if len(times) >= _PACE_MAX_REQUESTS:
-            wait = times[0] + _PACE_WINDOW_SECONDS - now
-            if wait > 0:
-                time.sleep(min(wait, _PACE_WINDOW_SECONDS))
-            now = time.time()
-            while times and now - times[0] > _PACE_WINDOW_SECONDS:
-                times.popleft()
-
-        times.append(time.time())
-
-
-class _PacedRequest(core.Request):
-    def get(self, url, headers={}, allow_redirects=True):
-        _pace(url)
-        response = super(_PacedRequest, self).get(url, headers, allow_redirects)
-
-        if response is not None and getattr(response, 'status_code', 200) == 429:
-            time.sleep(1.5)
-            _pace(url)
-            response = super(_PacedRequest, self).get(url, headers, allow_redirects)
-
-        return response
 
 
 def _words(query):
@@ -154,7 +115,8 @@ def _get_page(request, url, word, page):
 class sources(core.DefaultExtraQuerySources):
     def __init__(self, *args, **kwargs):
         super(sources, self).__init__(__name__, *args, **kwargs)
-        self._request = _PacedRequest(sequental=False)
+        self._request = PoliteRequest('leet', min_gap=2.0, stop_codes=(429,))
+        self._request.cancel_token = self._cancellation_token
 
     def episode(self, simple_info, all_info, *args, **kwargs):
         # 1337x files anime under its own "Anime" category, so a TV-category pool holds none of it
