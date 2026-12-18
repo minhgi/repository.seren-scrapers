@@ -468,26 +468,20 @@ class sources(core.DefaultSources):
         all_results = []
         seen_hashes = set()
 
-        comet_streams = self._fetch_comet(imdb, season, episode)
-        for s in comet_streams:
-            r = self._parse_stremio_stream(s, 'comet')
-            if r and r['hash'] not in seen_hashes:
-                seen_hashes.add(r['hash'])
-                all_results.append(r)
-
-        mf_streams = self._fetch_mediafusion(imdb, season, episode)
-        for s in mf_streams:
-            r = self._parse_stremio_stream(s, 'mediafusion')
-            if r and r['hash'] not in seen_hashes:
-                seen_hashes.add(r['hash'])
-                all_results.append(r)
-
-        meteor_streams = self._fetch_meteor(imdb, season, episode)
-        for s in meteor_streams:
-            r = self._parse_stremio_stream(s, 'meteor')
-            if r and r['hash'] not in seen_hashes:
-                seen_hashes.add(r['hash'])
-                all_results.append(r)
+        # The three fallbacks are independent services: fetch them in parallel, merge in a fixed order.
+        comet_streams, mf_streams, meteor_streams = (
+            streams or [] for streams in core.run_parallel(
+                lambda fetch: fetch(imdb, season, episode),
+                [self._fetch_comet, self._fetch_mediafusion, self._fetch_meteor],
+            )
+        )
+        for provider_name, streams in (('comet', comet_streams), ('mediafusion', mf_streams),
+                                       ('meteor', meteor_streams)):
+            for s in streams:
+                r = self._parse_stremio_stream(s, provider_name)
+                if r and r['hash'] not in seen_hashes:
+                    seen_hashes.add(r['hash'])
+                    all_results.append(r)
 
         _log('Fallback: Comet %d + MediaFusion %d + Meteor %d → %d unique results' % (
             len(comet_streams), len(mf_streams), len(meteor_streams), len(all_results)))
@@ -517,7 +511,7 @@ class sources(core.DefaultSources):
         # Also try alternative numbering for anime cour splits
         alt_season = simple_info.get('alternative_season', '')
         alt_episode = simple_info.get('alternative_episode', '')
-        if alt_season and alt_episode:
+        if alt_season and alt_episode and not core.same_pair(alt_season, alt_episode, season, episode_num):
             alt_results = self._get_all_results(imdb, alt_season, alt_episode)
             seen_hashes = {r.get('hash', '') for r in results if r.get('hash')}
             results.extend(r for r in alt_results if r.get('hash', '') not in seen_hashes)

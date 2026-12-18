@@ -69,7 +69,7 @@ def open_file_wrapper(file, mode='r', encoding='utf-8'):
     return lambda: open(file, mode, encoding=encoding)
 
 def cache_save(key, data):
-    return database.cache_get(key, data)
+    return database.cache_insert(key, data)
 
 def cache_get(key):
     return database.cache_get(key)
@@ -107,6 +107,39 @@ def wait_threads(threads):
         thread.start()
     for thread in threads:
         thread.join()
+
+def run_parallel(fn, args_list):
+    """Call fn(arg) for every arg on its own thread; results in input order (None on error)."""
+    results = [None] * len(args_list)
+
+    def run(idx, arg):
+        try:
+            results[idx] = fn(arg)
+        except Exception:
+            try:
+                import traceback
+                from .request import redact
+                from .source_utils import tools
+                tools.log('a4kScrapers.run_parallel: %s' % redact(
+                    traceback.format_exc(limit=2).replace('\n', ' | ')), 'notice')
+            except Exception:
+                pass
+
+    wait_threads([threading.Thread(target=run, args=(idx, arg)) for idx, arg in enumerate(args_list)])
+    return results
+
+def _normalize_number(value):
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return str(value).strip()
+
+def same_number(a, b):
+    """'1', 1 and '01' are the same season/episode number."""
+    return _normalize_number(a) == _normalize_number(b)
+
+def same_pair(season_a, episode_a, season_b, episode_b):
+    return same_number(season_a, season_b) and same_number(episode_a, episode_b)
 
 def get_all_relative_py_files(file):
     files = os.listdir(os.path.dirname(file))

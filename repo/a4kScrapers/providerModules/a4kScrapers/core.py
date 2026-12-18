@@ -9,7 +9,7 @@ from .request import threading, Request, redact
 from . import source_utils
 from .source_utils import tools
 from .utils import beautifulSoup, encode, decode, now, time, clock_time_ms, safe_list_get, get_caller_name, replace_text_with_int, b32toHex, database
-from .utils import get_all_relative_py_files, wait_threads, quote_plus, quote, normalize, DEV_MODE, DEV_MODE_ALL, CACHE_LOG, AWS_ADMIN
+from .utils import get_all_relative_py_files, wait_threads, run_parallel, same_number, same_pair, quote_plus, quote, normalize, DEV_MODE, DEV_MODE_ALL, CACHE_LOG, AWS_ADMIN
 from .common_types import namedtuple, SearchResult, UrlParts, Filter, HosterResult, CancellationToken
 from .scrapers import re, NoResultsScraper, GenericTorrentScraper, GenericExtraQueryTorrentScraper, MultiUrlScraper
 from .urls import trackers, hosters, get_urls, update_urls, deprioritize_url
@@ -664,8 +664,9 @@ class CoreScraper(object):
                     self._episode(single_episode_query)
                 ]
 
-                # Alternative numbering query (anime cour splits)
-                if self.alt_season_xx and self.alt_episode_xx:
+                # Alternative numbering query (anime cour splits); skipped when it is the same pair
+                if self.alt_season_xx and self.alt_episode_xx and \
+                        not same_pair(self.alt_season_xx, self.alt_episode_xx, self.season_xx, self.episode_xx):
                     alt_query = self.show_title + ' S%sE%s' % (self.alt_season_xx, self.alt_episode_xx)
                     queries.insert(0, self._episode(alt_query))
 

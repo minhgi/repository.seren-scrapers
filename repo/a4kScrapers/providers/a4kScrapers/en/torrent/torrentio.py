@@ -289,7 +289,7 @@ class sources(core.DefaultSources):
         # Also try alternative numbering for anime cour splits
         alt_season = simple_info.get('alternative_season', '')
         alt_episode = simple_info.get('alternative_episode', '')
-        if alt_season and alt_episode:
+        if alt_season and alt_episode and not core.same_pair(alt_season, alt_episode, season, episode_num):
             alt_streams, alt_rd_cached = self._fetch_streams(imdb, alt_season, alt_episode)
             seen_hashes = {s.get('infoHash', '') for s in streams if s.get('infoHash')}
             streams.extend(s for s in alt_streams if s.get('infoHash', '') not in seen_hashes)

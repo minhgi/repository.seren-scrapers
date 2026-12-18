@@ -454,7 +454,7 @@ class sources(core.DefaultSources):
         # Cour-split anime: also query alternative season/episode numbers and merge.
         alt_season = simple_info.get('alternative_season', '')
         alt_episode = simple_info.get('alternative_episode', '')
-        if alt_season and alt_episode:
+        if alt_season and alt_episode and not core.same_pair(alt_season, alt_episode, season, episode_num):
             alt_path = '/stream/series/%s:%s:%s.json' % (imdb, alt_season, alt_episode)
             alt_streams = self._fetch_streams(alt_path)
             seen = {s.get('infoHash', '') for s in streams if s.get('infoHash')}

@@ -168,9 +168,10 @@ class sources(core.DefaultSources):
                 imdb,
             ]
             # Alternative numbering for anime cour splits
-            if hasattr(self, '_alt_season') and self._alt_season and self._alt_episode:
+            if hasattr(self, '_alt_season') and self._alt_season and self._alt_episode and \
+                    not core.same_pair(self._alt_season, self._alt_episode, season, episode):
                 queries.insert(1, '%s:%s:%s' % (imdb, self._alt_season, self._alt_episode))
-                if self._alt_season != season:
+                if not core.same_number(self._alt_season, season):
                     queries.insert(2, '%s:%s' % (imdb, self._alt_season))
             cat = 'series'
         else:

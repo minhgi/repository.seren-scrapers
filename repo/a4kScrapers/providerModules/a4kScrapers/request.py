@@ -171,15 +171,29 @@ def _make_circuit_breaker_response(url):
     return resp
 
 
+def _cf_cache_key(domain):
+    # Seren's memory cache splits its index entries at the first ':', so no key may hold one
+    return 'a4k_cf_' + re.sub(r'[^a-z0-9.]+', '_', str(domain).lower())
+
+def _cf_cache_load(domain):
+    raw = cache_get(_cf_cache_key(domain))
+    if isinstance(raw, dict):
+        return dict(raw)
+    if isinstance(raw, str) and raw:
+        try:
+            value = json.loads(raw)
+            return value if isinstance(value, dict) else {}
+        except Exception:
+            return {}
+    return {}
+
 def _request_cache_save(key, cache):
-    data = cache = OrderedDict(sorted(cache.items()))
-    cache_save(key, data)
+    # stored as a JSON string: Seren's database cannot bind a dict
+    cache_save(_cf_cache_key(key), json.dumps(OrderedDict(sorted(cache.items()))))
 
 def _update_request_options(request_options):
     domain = _get_domain(request_options['url'])
-    headers = cache_get(domain)
-    if not headers:
-        headers = {}
+    headers = _cf_cache_load(domain)
     headers['X-Domain'] = domain
     request_options.setdefault('headers', {})
     request_options['headers'].update(headers)
@@ -282,6 +296,13 @@ class Request(object):
         self.exc_msg = ''
         self.skip_head = False
         self.request_time = 99
+
+    def _split_timeout(self):
+        # (connect, read): an unreachable host fails in 4s, a slow but live one keeps the full read time.
+        # curl_cffi keeps the plain value (the tuple form is not verified for the installed version).
+        if _curl_cffi_available or not isinstance(self._timeout, (int, float)):
+            return self._timeout
+        return (min(4, self._timeout), self._timeout)
 
     def _verify_response(self, response):
       if response.status_code >= 400:
@@ -478,13 +499,13 @@ class Request(object):
         )
 
         tools.log('GET: %s' % redact(url), 'debug')
-        request = lambda x: _get(self._cfscrape, url, headers, self._timeout, allow_redirects, x)
+        request = lambda x: _get(self._cfscrape, url, headers, self._split_timeout(), allow_redirects, x)
         request.url = url
 
         return self._request_core(request)
 
     def post(self, url, data, headers={}):
         tools.log('POST: %s' % redact(url), 'debug')
-        request = lambda _: self._cfscrape.post(url, data, headers=headers, timeout=self._timeout)
+        request = lambda _: self._cfscrape.post(url, data, headers=headers, timeout=self._split_timeout())
         request.url = url
         return self._request_core(request)

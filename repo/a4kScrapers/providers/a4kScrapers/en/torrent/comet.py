@@ -284,7 +284,7 @@ class sources(core.DefaultSources):
 
         alt_season = simple_info.get('alternative_season', '')
         alt_episode = simple_info.get('alternative_episode', '')
-        if alt_season and alt_episode:
+        if alt_season and alt_episode and not core.same_pair(alt_season, alt_episode, season, episode_num):
             alt_results = self._get_all_results(imdb, alt_season, alt_episode)
             seen = {r.get('hash', '') for r in results if r.get('hash')}
             results.extend(r for r in alt_results if r.get('hash', '') not in seen)
