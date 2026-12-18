@@ -265,6 +265,9 @@
       "domains": [
         {
           "base": "https://therarbg.to"
+        },
+        {
+          "base": "https://torrentgalaxy.one"
         }
       ]
     },

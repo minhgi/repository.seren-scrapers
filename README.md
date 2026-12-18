@@ -11,9 +11,11 @@ These are Seren *provider packages* (`a4kScrapers`, EasyNews/`a4kNewsgroups`, Or
 
 | Package | URL |
 |---|---|
-| a4kScrapers | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/a4kScrapers/a4kScrapers-2.99.193.zip` |
+| a4kScrapers | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/a4kScrapers/a4kScrapers-2.99.194.zip` |
 | EasyNews (a4kNewsgroups) | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/a4kNewsgroups/a4kNewsgroups-1.4.17.zip` |
 | Orion | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/Orion/Orion-5.0.1.zip` |
+
+a4kScrapers 2.99.194 gives the TheRARBG scraper a second address, torrentgalaxy.one (it returns the same results), which it tries when therarbg.to does not answer.
 
 a4kScrapers 2.99.192 and 2.99.193 take four changes from the Prism build of a4kScrapers: the Stremio-style scrapers (Torrentio, Comet, MediaFusion, Meteor) no longer send a second search when the alternative season and episode are the same as the main ones; the AIOStreams scraper asks its Comet, MediaFusion and Meteor fall-backs at the same time instead of one after the other; a connection that cannot be made now fails after 4 seconds; and the stored Cloudflare cookies are saved in a form Seren can write to its cache (no scraper reached that code before, so nothing visible changes).
 
