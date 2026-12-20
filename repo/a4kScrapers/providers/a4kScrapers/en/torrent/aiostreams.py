@@ -468,7 +468,7 @@ class sources(core.DefaultSources):
         all_results = []
         seen_hashes = set()
 
-        # The three fallbacks are independent services: fetch them in parallel, merge in a fixed order.
+        # The three fallbacks are independent services: fetch them in parallel.
         comet_streams, mf_streams, meteor_streams = (
             streams or [] for streams in core.run_parallel(
                 lambda fetch: fetch(imdb, season, episode),
@@ -504,17 +504,15 @@ class sources(core.DefaultSources):
             imdb = all_info.get('showInfo', {}).get('ids', {}).get('imdb', None)
         if not imdb:
             return []
-        season = simple_info.get('season_number', '')
-        episode_num = simple_info.get('episode_number', '')
-        results = self._get_all_results(imdb, season, episode_num)
-
-        # Also try alternative numbering for anime cour splits
-        alt_season = simple_info.get('alternative_season', '')
-        alt_episode = simple_info.get('alternative_episode', '')
-        if alt_season and alt_episode and not core.same_pair(alt_season, alt_episode, season, episode_num):
-            alt_results = self._get_all_results(imdb, alt_season, alt_episode)
-            seen_hashes = {r.get('hash', '') for r in results if r.get('hash')}
-            results.extend(r for r in alt_results if r.get('hash', '') not in seen_hashes)
+        # Every distinct numbering (TVDB / anime cour), fetched in parallel and merged by hash.
+        results, seen_hashes = [], set()
+        pairs = core.source_utils.numberings(simple_info)
+        for fetched in core.run_parallel(lambda pair: self._get_all_results(imdb, pair[0], pair[1]), pairs):
+            for r in fetched or []:
+                if r.get('hash', '') in seen_hashes:
+                    continue
+                seen_hashes.add(r.get('hash', ''))
+                results.append(r)
 
         _log('episode() → %d results' % len(results))
         return results

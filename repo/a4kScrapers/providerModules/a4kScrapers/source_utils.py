@@ -686,6 +686,38 @@ def get_filter_show_pack_fn(simple_info):
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+#  Episode numbering helpers (ported from Prism's a4k pack, 2.99.195)
+# ═══════════════════════════════════════════════════════════════════════════
+
+def numberings(simple_info):
+    """Ordered, de-duplicated (season, episode) string pairs a release may be numbered by.
+
+    season_number/episode_number is the menu numbering; alternative_season/alternative_episode is
+    the anime cour/Simkl pair; tvdb_season/tvdb_episode is sent by Prism (Seren does not send it,
+    a missing pair is skipped). They are often identical: each distinct pair is returned once.
+    """
+    pairs = []
+    for season_key, episode_key in (
+        ('season_number', 'episode_number'),
+        ('alternative_season', 'alternative_episode'),
+        ('tvdb_season', 'tvdb_episode'),
+    ):
+        season = str(simple_info.get(season_key) or '').strip()
+        episode = str(simple_info.get(episode_key) or '').strip()
+        if not (season.isdigit() and episode.isdigit()):
+            continue
+        pair = (str(int(season)), str(int(episode)))
+        if pair not in pairs:
+            pairs.append(pair)
+    return pairs
+
+
+def stremio_episode_ids(imdb, simple_info):
+    """Stremio stream ids for an episode: one imdb:S:E per distinct numbering."""
+    return ['%s:%s:%s' % (imdb, season, episode) for season, episode in numberings(simple_info)] if imdb else []
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 #  Otaku-style anime torrent classifier
 # ═══════════════════════════════════════════════════════════════════════════
 

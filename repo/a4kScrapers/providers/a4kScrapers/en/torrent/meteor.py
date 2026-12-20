@@ -155,32 +155,26 @@ class sources(core.DefaultSources):
     def __init__(self, *args, **kwargs):
         super(sources, self).__init__(__name__, *args, single_query=True, **kwargs)
 
-    def _fetch_streams(self, imdb, season=None, episode=None):
+    def _fetch_streams(self, imdb, simple_info=None):
         """Fetch all relevant streams from Meteor for an IMDB title."""
         all_streams = []
         seen = set()
 
-        if season and episode:
-            # Episode: query episode, season pack, and show pack
-            queries = [
-                '%s:%s:%s' % (imdb, season, episode),
-                '%s:%s' % (imdb, season),
-                imdb,
-            ]
-            # Alternative numbering for anime cour splits
-            if hasattr(self, '_alt_season') and self._alt_season and self._alt_episode and \
-                    not core.same_pair(self._alt_season, self._alt_episode, season, episode):
-                queries.insert(1, '%s:%s:%s' % (imdb, self._alt_season, self._alt_episode))
-                if not core.same_number(self._alt_season, season):
-                    queries.insert(2, '%s:%s' % (imdb, self._alt_season))
+        if simple_info is not None:
+            # Episode: every distinct numbering (TVDB / anime cour), its season pack, and the show pack
+            pairs = core.source_utils.numberings(simple_info)
+            queries = ['%s:%s:%s' % (imdb, s, e) for s, e in pairs]
+            for s, _ in pairs:
+                if '%s:%s' % (imdb, s) not in queries:
+                    queries.append('%s:%s' % (imdb, s))
+            queries.append(imdb)
             cat = 'series'
         else:
             queries = [imdb]
             cat = 'movie'
 
-        for q in queries:
-            url = '%s/stream/%s/%s.json' % (_METEOR_BASE, cat, q)
-            data = _http_get(url)
+        urls = ['%s/stream/%s/%s.json' % (_METEOR_BASE, cat, q) for q in queries]
+        for data in core.run_parallel(_http_get, urls):
             if not data:
                 continue
             for s in (data.get('streams') or []):
@@ -271,8 +265,8 @@ class sources(core.DefaultSources):
 
         return result
 
-    def _get_all_results(self, imdb, season=None, episode=None):
-        streams = self._fetch_streams(imdb, season, episode)
+    def _get_all_results(self, imdb, simple_info=None):
+        streams = self._fetch_streams(imdb, simple_info)
         parsed = []
         seen = set()
         for s in streams:
@@ -298,10 +292,6 @@ class sources(core.DefaultSources):
             imdb = all_info.get('showInfo', {}).get('ids', {}).get('imdb', None)
         if not imdb:
             return []
-        self._alt_season = simple_info.get('alternative_season', '')
-        self._alt_episode = simple_info.get('alternative_episode', '')
-        season = simple_info.get('season_number', '')
-        episode_num = simple_info.get('episode_number', '')
-        results = self._get_all_results(imdb, season, episode_num)
+        results = self._get_all_results(imdb, simple_info)
         _log('episode() → %d results' % len(results))
         return results

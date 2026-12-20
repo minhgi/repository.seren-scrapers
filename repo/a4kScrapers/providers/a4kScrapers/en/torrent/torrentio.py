@@ -139,7 +139,7 @@ class sources(core.DefaultSources):
             return '%s/%s|%s/stream/%s' % (BASE, _TIO_OPTIONS, rd_param, path)
         return '%s/stream/%s' % (BASE, path)
 
-    def _fetch_streams(self, imdb, season=None, episode=None):
+    def _fetch_streams(self, path):
         """
         Fetch streams from Torrentio.
 
@@ -151,12 +151,9 @@ class sources(core.DefaultSources):
 
         Falls back to the shared hardcoded RD key when no user token is set —
         same key POV uses in tio_check_cache.
-        """
-        if season and episode:
-            path = 'series/%s:%s:%s.json' % (imdb, season, episode)
-        else:
-            path = 'movie/%s.json' % imdb
 
+        :param path: 'movie/<imdb>.json' or 'series/<stremio id>.json'
+        """
         bare_url = self._build_tio_url(path)
 
         # Determine RD param: user key preferred, hardcoded shared key as fallback
@@ -269,7 +266,7 @@ class sources(core.DefaultSources):
     def movie(self, title, year, imdb=None, **kwargs):
         if not imdb: return []
         self._set_apikeys(kwargs)
-        streams, rd_cached_hashes = self._fetch_streams(imdb)
+        streams, rd_cached_hashes = self._fetch_streams('movie/%s.json' % imdb)
         results = [r for r in (self._parse_stream(s, rd_cached_hashes) for s in streams) if r]
         _log('movie() %d streams -> %d results' % (len(streams), len(results)))
         return results
@@ -280,20 +277,22 @@ class sources(core.DefaultSources):
             imdb = all_info.get('info', {}).get('imdb_id', None)
         if imdb is None:
             imdb = all_info.get('showInfo', {}).get('ids', {}).get('imdb', None)
-        if not imdb: return []
         self._set_apikeys(kwargs)
-        season = simple_info.get('season_number', '')
-        episode_num = simple_info.get('episode_number', '')
-        streams, rd_cached_hashes = self._fetch_streams(imdb, season, episode_num)
-
-        # Also try alternative numbering for anime cour splits
-        alt_season = simple_info.get('alternative_season', '')
-        alt_episode = simple_info.get('alternative_episode', '')
-        if alt_season and alt_episode and not core.same_pair(alt_season, alt_episode, season, episode_num):
-            alt_streams, alt_rd_cached = self._fetch_streams(imdb, alt_season, alt_episode)
-            seen_hashes = {s.get('infoHash', '') for s in streams if s.get('infoHash')}
-            streams.extend(s for s in alt_streams if s.get('infoHash', '') not in seen_hashes)
-            rd_cached_hashes = rd_cached_hashes | alt_rd_cached
+        # Every distinct numbering (TVDB / anime cour), fetched in parallel.
+        stream_ids = core.source_utils.stremio_episode_ids(imdb, simple_info)
+        if not stream_ids: return []
+        streams, rd_cached_hashes, seen_hashes = [], set(), set()
+        for fetched in core.run_parallel(self._fetch_streams, ['series/%s.json' % sid for sid in stream_ids]):
+            if not fetched:
+                continue
+            new_streams, new_cached = fetched
+            rd_cached_hashes |= new_cached
+            for s in new_streams:
+                h = s.get('infoHash', '')
+                if h and h in seen_hashes:
+                    continue
+                seen_hashes.add(h)
+                streams.append(s)
 
         results = [r for r in (self._parse_stream(s, rd_cached_hashes) for s in streams) if r]
         _log('episode() %d streams -> %d results' % (len(streams), len(results)))

@@ -160,13 +160,11 @@ class sources(core.DefaultSources):
     def __init__(self, *args, **kwargs):
         super(sources, self).__init__(__name__, *args, single_query=True, **kwargs)
 
-    def _fetch_streams(self, imdb, season=None, episode=None):
-        """Fetch streams from Comet in P2P mode (always returns infoHash)."""
-        if season and episode:
-            path = '/stream/series/%s:%s:%s.json' % (imdb, season, episode)
-        else:
-            path = '/stream/movie/%s.json' % imdb
+    def _fetch_streams(self, path):
+        """Fetch streams from Comet in P2P mode (always returns infoHash).
 
+        :param path: '/stream/movie/<imdb>.json' or '/stream/series/<stremio id>.json'
+        """
         for base in COMET_BASES:
             data = _http_get(base + '/' + _COMET_P2P_PARAMS + path)
             if data and data.get('streams'):
@@ -251,8 +249,9 @@ class sources(core.DefaultSources):
 
         return result
 
-    def _get_all_results(self, imdb, season=None, episode=None):
-        streams = self._fetch_streams(imdb, season, episode)
+    def _get_all_results(self, paths):
+        # Distinct numberings are fetched in parallel, then merged by hash.
+        streams = [s for fetched in core.run_parallel(self._fetch_streams, paths) for s in (fetched or [])]
         parsed = []
         seen = set()
         for s in streams:
@@ -266,7 +265,7 @@ class sources(core.DefaultSources):
     def movie(self, title, year, imdb=None, **kwargs):
         if not imdb:
             return []
-        results = self._get_all_results(imdb)
+        results = self._get_all_results(['/stream/movie/%s.json' % imdb])
         _log('movie() → %d results' % len(results))
         return results
 
@@ -276,18 +275,10 @@ class sources(core.DefaultSources):
             imdb = all_info.get('info', {}).get('imdb_id', None)
         if imdb is None:
             imdb = all_info.get('showInfo', {}).get('ids', {}).get('imdb', None)
-        if not imdb:
+        stream_ids = core.source_utils.stremio_episode_ids(imdb, simple_info)
+        if not stream_ids:
             return []
-        season = simple_info.get('season_number', '')
-        episode_num = simple_info.get('episode_number', '')
-        results = self._get_all_results(imdb, season, episode_num)
-
-        alt_season = simple_info.get('alternative_season', '')
-        alt_episode = simple_info.get('alternative_episode', '')
-        if alt_season and alt_episode and not core.same_pair(alt_season, alt_episode, season, episode_num):
-            alt_results = self._get_all_results(imdb, alt_season, alt_episode)
-            seen = {r.get('hash', '') for r in results if r.get('hash')}
-            results.extend(r for r in alt_results if r.get('hash', '') not in seen)
+        results = self._get_all_results(['/stream/series/%s.json' % sid for sid in stream_ids])
 
         _log('episode() → %d results' % len(results))
         return results

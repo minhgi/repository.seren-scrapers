@@ -443,22 +443,18 @@ class sources(core.DefaultSources):
             imdb = all_info.get('info', {}).get('imdb_id', None)
         if imdb is None:
             imdb = all_info.get('showInfo', {}).get('ids', {}).get('imdb', None)
-        if not imdb:
+        # Every distinct numbering (TVDB / anime cour), fetched in parallel.
+        stream_ids = core.source_utils.stremio_episode_ids(imdb, simple_info)
+        if not stream_ids:
             return []
-
-        season = simple_info.get('season_number', '')
-        episode_num = simple_info.get('episode_number', '')
-        path = '/stream/series/%s:%s:%s.json' % (imdb, season, episode_num)
-        streams = self._fetch_streams(path)
-
-        # Cour-split anime: also query alternative season/episode numbers and merge.
-        alt_season = simple_info.get('alternative_season', '')
-        alt_episode = simple_info.get('alternative_episode', '')
-        if alt_season and alt_episode and not core.same_pair(alt_season, alt_episode, season, episode_num):
-            alt_path = '/stream/series/%s:%s:%s.json' % (imdb, alt_season, alt_episode)
-            alt_streams = self._fetch_streams(alt_path)
-            seen = {s.get('infoHash', '') for s in streams if s.get('infoHash')}
-            streams.extend(s for s in alt_streams if s.get('infoHash', '') not in seen)
+        streams, seen = [], set()
+        for fetched in core.run_parallel(self._fetch_streams, ['/stream/series/%s.json' % sid for sid in stream_ids]):
+            for s in fetched or []:
+                h = s.get('infoHash', '')
+                if h and h in seen:
+                    continue
+                seen.add(h)
+                streams.append(s)
 
         results = [r for r in (self._parse_stream(s) for s in streams) if r]
         _log('episode() %d streams -> %d results' % (len(streams), len(results)))
