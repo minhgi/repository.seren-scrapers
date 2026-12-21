@@ -11,9 +11,11 @@ These are Seren *provider packages* (`a4kScrapers`, EasyNews/`a4kNewsgroups`, Or
 
 | Package | URL |
 |---|---|
-| a4kScrapers | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/a4kScrapers/a4kScrapers-2.99.195.zip` |
+| a4kScrapers | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/a4kScrapers/a4kScrapers-2.99.196.zip` |
 | EasyNews (a4kNewsgroups) | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/a4kNewsgroups/a4kNewsgroups-1.4.17.zip` |
 | Orion | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/Orion/Orion-5.0.1.zip` |
+
+a4kScrapers 2.99.196 lets the AIOStreams (personal manifest) scraper use the TMDB season and episode numbers when a show has no IMDb id and the add-on that asks sends them (Prism does; Seren does not yet, so nothing changes for Seren today).
 
 a4kScrapers 2.99.195 makes the Stremio-style scrapers (Torrentio, Comet, MediaFusion, Meteor, AIOStreams) and DMM ask for every different season and episode number of an episode at the same time instead of one after the other, and a release that comes back more than once from one scraper is now listed once.
 
