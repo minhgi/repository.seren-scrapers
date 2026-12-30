@@ -12,7 +12,7 @@ These are Seren *provider packages* (`a4kScrapers`, EasyNews/`a4kNewsgroups`, Or
 | Package | URL |
 |---|---|
 | a4kScrapers | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/a4kScrapers/a4kScrapers-2.99.199.zip` |
-| EasyNews (a4kNewsgroups) | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/a4kNewsgroups/a4kNewsgroups-2.0.1.zip` |
+| EasyNews (a4kNewsgroups) | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/a4kNewsgroups/a4kNewsgroups-2.0.3.zip` |
 | Orion | `https://raw.githubusercontent.com/minhgi/repository.seren-scrapers/main/repo/zips/Orion/Orion-5.0.1.zip` |
 
 4. **EasyNews needs credentials before it'll return anything.** Back in Manage Provider Packages, select `a4kNewsgroups` → **Configure Package** → enter your EasyNews username/password. Orion and a4kScrapers don't need this step.

@@ -1,5 +1,7 @@
 # Changelog
 
+a4kNewsgroups 2.0.2 and 2.0.3 (EasyNews): an anime episode is now also searched by its Japanese title and overall episode number (for example "Sousou no Frieren 05"), the usual fansub naming; the title is looked up on AniList with the show id that Seren Nixgate's anime search supplies. Files of a later season such as "One Punch Man 3 - 05" or "... 2nd Season - 05" are no longer taken for season 1, and a show with no year in Seren's data now gets results.
+
 a4kScrapers 2.99.197 to 2.99.199 fix reported sizes and two site faults. Sizes written as GiB or MiB (AnimeTosho) are now read, as are Meteor's "29 seeders" seeder counts. MediaFusion gives the size of the whole torrent for a season or batch pack: such a pack is now marked as a pack when Seren can read its name, so the size is worked out per episode, and otherwise the average size per episode is shown. A site mirror that cannot be reached is now passed over for the next one (a slow one is still used), and nyaa.si titles no longer show `&#39;` or `&amp;`, which could drop a film with an apostrophe in its name.
 
 a4kScrapers 2.99.196 lets the AIOStreams (personal manifest) scraper use the TMDB season and episode numbers when a show has no IMDb id and the add-on that asks sends them (Prism does; Seren does not yet, so nothing changes for Seren today).

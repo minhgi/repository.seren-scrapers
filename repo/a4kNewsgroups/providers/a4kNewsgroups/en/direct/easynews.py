@@ -47,6 +47,15 @@ _MAX_ALIAS_QUERIES = 3
 _EXTRA_QUERY_BUDGET = 8.0
 # (connect, read) timeout in seconds for one search request
 _REQUEST_TIMEOUT = (5, 15)
+# Seren's alias list holds an anime's romaji (Japanese) title among every other language, so it is asked for by id
+_ANILIST_URL = "https://graphql.anilist.co"
+_ANILIST_QUERY = "query($id:Int){Media(id:$id,type:ANIME){title{romaji}}}"
+_ANILIST_TIMEOUT = 3
+_SEASON_SUFFIX_RE = re.compile(r"(?:\s+(?:\d+(?:st|nd|rd|th)\s+season|(?:season|part|cour)\s+\d+|(?:the\s+)?final\s+season))+\s*$", re.I)
+# Titles that name a later season. A trailing 2-9 / II-IV only counts when the title without it is also known,
+# so a show whose own name ends in a number keeps its aliases.
+_LATER_SEASON_WORDS_RE = re.compile(r"\s(?:[2-9](?:nd|rd|th)\s+season|(?:season|part|cour)\s+[2-9]|final\s+season)$")
+_LATER_SEASON_NUMBER_RE = re.compile(r"\s(?:[2-9]|ii|iii|iv)$")
 
 
 class sources:
@@ -206,6 +215,7 @@ class sources:
         every source collected before the cancellation."""
         seen_urls = {r["url"] for r in results}
 
+        sent = []
         for index, q in enumerate(queries):
             if index and results and time.time() - self.start_time > _EXTRA_QUERY_BUDGET:
                 common.log(
@@ -214,6 +224,12 @@ class sources:
                 )
                 break
             try:
+                # A callable builds its search only when reached; "" means there is nothing new to ask
+                if callable(q):
+                    q = q()
+                if not q or q.lower() in sent:
+                    continue
+                sent.append(q.lower())
                 down_url, dl_farm, dl_port, files = self._make_query(q)
                 for item in files:
                     source = self._process_item(item, down_url, dl_farm, dl_port, simple_info)
@@ -226,6 +242,26 @@ class sources:
                 common.log(f"a4kNewsgroups.easynews: query failed: {e}", "warning")
 
         return results
+
+    @staticmethod
+    def _romaji_query(anilist_id, absolute_number):
+        """"<romaji title> <absolute number>", the usual fansub naming; "" when the title cannot be had."""
+        if not anilist_id:
+            return ""
+        try:
+            response = requests.post(
+                _ANILIST_URL,
+                json={"query": _ANILIST_QUERY, "variables": {"id": int(anilist_id)}},
+                timeout=_ANILIST_TIMEOUT,
+            )
+            romaji = response.json()["data"]["Media"]["title"]["romaji"] or ""
+        except PreemptiveCancellation:
+            raise
+        except Exception as e:
+            common.log(f"a4kNewsgroups.easynews: no romaji title: {e}", "warning")
+            return ""
+        title = clean_title(_SEASON_SUFFIX_RE.sub("", romaji.replace("\u00d7", " x ")))
+        return f"{title} {absolute_number.zfill(2)}" if title else ""
 
     @staticmethod
     def _alias_queries(primary_title, aliases, suffix):
@@ -270,6 +306,9 @@ class sources:
         # (previously dead code — return was inside the for loop so this never ran)
         if is_anime and absolute_number:
             queries.append(f'{show_title} {absolute_number}')
+            if str(absolute_number).isdigit():
+                anilist_id = simple_info.get("anilist_id")
+                queries.append(lambda: self._romaji_query(anilist_id, str(absolute_number)))
 
         # Bare E{xx} query: K-drama files often use "Show E01" without a season prefix.
         # Only for non-anime season-1 (bare E files have no season context).
@@ -325,6 +364,13 @@ class sources:
         return bool(lead) and bool(prefix) and clean_title(lead.group(0)) == prefix
 
     @staticmethod
+    def _later_season_title(title, titles):
+        if _LATER_SEASON_WORDS_RE.search(title):
+            return True
+        number = _LATER_SEASON_NUMBER_RE.search(title)
+        return bool(number) and title[: number.start()] in titles
+
+    @staticmethod
     def title_check(post_title, simple_info):
         meta_title = simple_info.get("title") or simple_info.get("show_title") or ""
         aliases = simple_info.get("aliases") or simple_info.get("show_aliases") or []
@@ -343,7 +389,9 @@ class sources:
         ]
         episode_regex = r"(.*)((?:s(\d+) ?e(\d+))|(?:season ?(\d+) ?(?:episode|ep) ?(\d+))|(?: (\d+) ?x ?(\d+)))(.*)"
 
-        split = re.split(rf"{simple_info.get('year')}", post_cleaned, 1, re.I)[0]
+        # An empty year must not be used as a pattern: it would cut every name down to nothing
+        year_text = str(simple_info.get("year") or "")
+        split = re.split(re.escape(year_text), post_cleaned, 1, re.I)[0] if year_text else post_cleaned
         split = re.split(
             rf"{'|'.join(_resolutions)}",
             split,
@@ -356,6 +404,14 @@ class sources:
             data = re.search(episode_regex, split)
 
             if data is None:
+                # A bare number carries no season, so for season 1 a later season's title ("... 2nd Season - 05")
+                # must not count. The show's own title always does; an entry Seren mapped later is left alone.
+                bare_titles = titles_cleaned
+                if str(simple_info.get("season_number")) == "1" and not simple_info.get("alternative_season"):
+                    bare_titles = [
+                        t for t in titles_cleaned if t == meta_cleaned or not sources._later_season_title(t, titles_cleaned)
+                    ]
+
                 # Bare-episode fallback: handles EP NN, E NN, and romanized "Title NN"
                 # patterns that have no season prefix and don't match episode_regex.
                 ep_bare = None
@@ -369,7 +425,7 @@ class sources:
                     ep_bare = int(m.group(2))
                     if not any(
                         show_title_bare == t or (t and sources._bracket_prefixed(post_title, show_title_bare, t))
-                        for t in titles_cleaned
+                        for t in bare_titles
                     ):
                         return False
                 else:
@@ -377,11 +433,13 @@ class sources:
                     # e.g. "[RH] Danshi Koukousei no Nichijou - 01 [hash]" →
                     # clean → "rh danshi koukousei no nichijou 01 hash"
                     matched = False
-                    for t in titles_cleaned:
+                    for t in bare_titles:
                         if not t or len(t) < 5:
                             continue
+                        # "Title 2 - 05" is season 2 episode 5, not episode 2: a lone 2-9 with another number
+                        # right after it names the sequel
                         m2 = re.search(
-                            rf'(?:^|\s){re.escape(t)}\s+(\d{{1,3}})(?:\s|$)',
+                            rf'(?:^|\s){re.escape(t)}\s+(?![2-9]\s+\d{{1,3}}(?:v\d)?(?:\s|$))(\d{{1,3}})(?:\s|$)',
                             split, re.I
                         )
                         if m2:
