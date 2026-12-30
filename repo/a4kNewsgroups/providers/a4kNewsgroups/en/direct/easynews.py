@@ -304,12 +304,8 @@ class sources:
         try:
             self._run_queries(queries, _si, sources)
             if not sources:
-                # Last-resort: title only, no year (original fallback behaviour)
-                down_url, dl_farm, dl_port, files = self._make_query(title)
-                for item in files:
-                    source = self._process_item(item, down_url, dl_farm, dl_port, _si)
-                    if source is not None:
-                        sources.append(source)
+                # Last-resort: title only, no year (original fallback behaviour); errors are caught like any query
+                self._run_queries([title], _si, sources)
         except PreemptiveCancellation:
             return self._return_results("movie", sources, preemptive=True)
 
