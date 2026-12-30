@@ -103,6 +103,117 @@ def _classify_package(release_title):
     return 'single'
 
 
+# "S01-06", "S1-6E1-121", "[S01-05]": several seasons, in a form Seren's content check cannot read
+_PKG_COMPACT_RANGE_RE = re.compile(r'(?<![a-z0-9])s(\d{1,2})\s*-\s*s?(\d{1,2})(?![\dp])', re.I)
+_PKG_BATCH_RE = re.compile(r'\bbatch\b', re.I)
+# Episodes stated as a run: "- 01 ~ 28", "(01-24)", "S01E01-E08", "E1-121 of 121". The second number sits in a
+# look-ahead so that "Mob Psycho 100 - 01 ~ 12" still offers "01 ~ 12" after "100 - 01".
+_PKG_EP_RUN_RE = re.compile(r'(?:(?<![\w.-])|(?<=\de))(\d{1,3})(?=(\s*[-~]\s*e?|\.?e)(\d{1,3})(?![\dpk]|\.\d|\s*-?(?:bit|ch)))', re.I)
+# Half seasons: Seren would divide them by the whole season and reuse them for episodes they do not hold
+_PKG_PART_RE = re.compile(r'\b(?:part|cour|vol(?:ume)?)[\s._]*\d{1,2}\b', re.I)
+_MAX_EPISODE_MB = 40 * 1024  # no single episode is larger, so the torrent holds more of them
+
+
+def _pack_name_readable(name, package, simple_info, pairs):
+    """True when Seren's content check accepts this pack name for the wanted episode. A name it cannot read
+    would be skipped at play time, so the caller then keeps the episode file's name."""
+    clean = core.source_utils.clean_title(name)
+    titles = [simple_info.get('show_title')] + list(simple_info.get('show_aliases') or [])
+    titles = [t for t in titles if isinstance(t, (str, type(u'')))]
+    if not any(t and t in clean for t in (core.source_utils.clean_title(t) for t in titles if t)):
+        return False
+    if re.search(r'complete|series|collection|seasons', clean):
+        return True
+    stated = [int(n) for n in re.findall(r's(\d+)', clean)]
+    for season, episode in pairs:
+        if len(stated) > 1 and stated[0] <= season <= stated[-1]:
+            return True
+        if package == 'season':
+            if re.search(r'(?<![a-z0-9])(?:s0?%d |season 0?%d(?!\d))' % (season, season), clean):
+                return True
+            run = re.search(r'(?<![a-z0-9])s0?%d ?e0?1 (\d+) of \d' % season, clean)
+            if run and episode <= int(run.group(1)):
+                return True
+    return False
+
+
+def _episode_run(name):
+    """How many episodes the name says the torrent holds, from a run such as "01 ~ 28" (0 when it states none)."""
+    batch = _PKG_BATCH_RE.search(name)
+    for match in _PKG_EP_RUN_RE.finditer(name):
+        first, separator, last = int(match.group(1)), match.group(2), int(match.group(3))
+        explicit = re.search(r'\de$', name[:match.start()], re.I)  # "S01E05-E12": episode numbers
+        if not explicit and not re.search(r'[-~]', separator):
+            continue
+        # " - " usually parts a title from one episode number ("Steins;Gate 0 - 05"), not two ends of a run
+        if ('-' in separator and re.search(r'\s', separator) and not batch
+                and not name[:match.start()].rstrip().endswith(('(', '['))):
+            continue
+        if explicit and last - first == 1:
+            return 1  # one double-episode file: the size is its own
+        if last - first >= 2 and (first <= 1 or batch or explicit):
+            return last - first + 1
+    return 0
+
+
+def _apply_pack(result, torrent_name, simple_info, pairs, season_count, show_count):
+    """MediaFusion gives the wanted file's name but the size of the whole torrent. A pack Seren can read is named
+    after its torrent (Seren then divides the size and reuses it for other episodes); any other torrent with
+    several episodes keeps the file's name and gets the average size per episode."""
+    package = _classify_package(torrent_name)
+    seasons = [int(n) for n in re.findall(r'(?<![a-z0-9])s(\d{1,2})(?!\d)', torrent_name, re.I)]
+    if package == 'season' and len(set(seasons)) > 1:
+        package = 'show'  # "S01~S03", "S01+S02"
+    # "S01.S01" is one season written twice, not a show pack
+    if (package == 'show' and len(seasons) > 1 and len(set(seasons)) == 1
+            and not (_PKG_SHOW_PACK_RE.search(torrent_name) or _PKG_FOREIGN_SHOW_RE.search(torrent_name))):
+        package = 'season'
+    run = _episode_run(torrent_name) if package != 'show' else 0  # "Season 1-4" is not episodes 1-4
+    partial = package == 'season' and (0 < run < season_count or _PKG_PART_RE.search(torrent_name))
+    if package != 'single' and not partial and _pack_name_readable(torrent_name, package, simple_info, pairs):
+        result.update(package=package, release_title=torrent_name,
+                      magnet='magnet:?xt=urn:btih:%s&dn=%s' % (result['hash'], torrent_name))
+        return
+    if result['package'] != 'single' or torrent_name == result['release_title']:
+        return
+    # A name with one SxxExx is one episode; a UHD remux may pass 40 GB, only a far larger total is a whole pack
+    one_episode = _PKG_EPISODE_RE.search(torrent_name) and result['size'] <= 3 * _MAX_EPISODE_MB
+    if run:
+        count = run
+    elif package == 'season':
+        count = season_count
+    elif package == 'show' or _PKG_COMPACT_RANGE_RE.search(torrent_name) or (
+            result['size'] > _MAX_EPISODE_MB and not one_episode):
+        count = show_count  # the average over the whole show: the torrent does not say what it holds
+    else:
+        count = 0
+    if count > 1 and result['size'] > 0:
+        result['episode_size'] = result['size'] / count
+
+
+def _clean_name(name):
+    name = re.sub(r'[\U0001F300-\U0001F9FF\u2508\u27a4\u2764]+', '', name).strip()
+    return re.sub(r'\s{2,}', ' ', name).strip(' .-')
+
+
+def _torrent_name(stream):
+    """The torrent's name: the first description line, before any file part ('' when that line is not a name)."""
+    desc = stream.get('description') or stream.get('title') or ''
+    line = desc.split('\n')[0].split('\u2508\u27a4')[0]
+    if '\U0001F4BE' in line:
+        return ''
+    # without the extension, as the file name is, so a single-file torrent compares equal to its file
+    line = re.sub(r'\.(mkv|mp4|avi|m2ts|ts|mov|wmv|flv|rmvb)\s*$', '', re.sub(r'www.*? - ', '', line), flags=re.I)
+    return _clean_name(line)
+
+
+def _count(all_info, key):
+    try:
+        return int(all_info.get(key) or all_info.get('info', {}).get(key) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 # MediaFusion ElfHosted instance — user must supply their own personal D- token.
 # Token is obtained from the plugin.video.mediafusion Kodi addon (Secret String field)
 # or via the ElfHosted configure UI at mediafusion.elfhosted.com.
@@ -388,8 +499,7 @@ class sources(core.DefaultSources):
                 h[:10], (stream.get('name') or '')[:80], (_desc_f)[:120]))
             return None
 
-        release_title = re.sub(r'[\U0001F300-\U0001F9FF\u2508\u27a4\u2764]+', '', release_title).strip()
-        release_title = re.sub(r'\s{2,}', ' ', release_title).strip(' .-')
+        release_title = _clean_name(release_title)
         if not release_title:
             _log('parse rejected (title empty after clean) hash=%s' % h[:10])
             return None
@@ -456,6 +566,16 @@ class sources(core.DefaultSources):
                 seen.add(h)
                 streams.append(s)
 
-        results = [r for r in (self._parse_stream(s) for s in streams) if r]
+        pairs = [(int(s), int(e)) for s, e in core.source_utils.numberings(simple_info)]
+        season_count, show_count = _count(all_info, 'episode_count'), _count(all_info, 'show_episode_count')
+        results = []
+        for s in streams:
+            result = self._parse_stream(s)
+            if not result:
+                continue
+            torrent_name = _torrent_name(s)
+            if torrent_name:
+                _apply_pack(result, torrent_name, simple_info, pairs, season_count, show_count)
+            results.append(result)
         _log('episode() %d streams -> %d results' % (len(streams), len(results)))
         return results

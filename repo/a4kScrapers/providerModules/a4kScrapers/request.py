@@ -92,6 +92,20 @@ from requests.compat import urlparse, urlunparse
 
 _head_checks = {}
 
+# -- Mirrors that do not answer (v2.99.198; idea from upstream 2.100.1) --
+# A host that cannot be reached by the quick HEAD (no DNS, refused, reset, connect timeout, or circuit breaker
+# open) is passed over for the next mirror and not asked again for a minute. A host that connects but answers
+# slowly is NOT passed over, and any HTTP answer, a 403 or 522 included, still counts as alive.
+NO_ANSWER = 0                 # status head() reports for such a host
+_NO_ANSWER_SECONDS = 60
+_no_answer_at = {}            # domain -> time.monotonic() of the unanswered HEAD
+_NO_ANSWER_TEXTS = ('Max retries exceeded with url', 'ConnectTimeout', 'Connection aborted')
+
+
+class _NoAnswer(Exception):
+    pass
+
+
 # Debrid keys ride in provider URLs (e.g. torrentio's premiumize=KEY, resolve links): mask them in logs.
 # Ported from upstream a4kScrapers 2.100.0.
 _redact_re = re.compile(r'((?:premiumize|realdebrid|alldebrid)(?:=|%3D))(?:(?!%7C)[^|/?&])+|(/resolve/[^/]+/)[^/]+', re.I)
@@ -168,6 +182,7 @@ def _make_circuit_breaker_response(url):
     resp.text = ''
     resp.headers = {}
     resp.content = b''
+    resp.no_answer = True
     return resp
 
 
@@ -369,6 +384,12 @@ class Request(object):
             self._request_end = time.time()
             self.request_time = round(self._request_end - self._request_start)
 
+            # outside the exc_msg branch: the query threads share exc_msg
+            if response is None:
+                failure = traceback.format_exc(limit=1)
+                if 'ReadTimeout' not in failure and any(text in failure for text in _NO_ANSWER_TEXTS):
+                    response_err.no_answer = True
+
             if self.exc_msg == '':
               exc = traceback.format_exc(limit=1)
               if 'PreemptiveCancellation' in exc:
@@ -423,12 +444,18 @@ class Request(object):
             return (url, 500)
 
         url = _get_domain(url)
+        since = _no_answer_at.get(url)
+        if since is not None and time.monotonic() - since < _NO_ANSWER_SECONDS:
+            raise _NoAnswer()
         tools.log('HEAD: %s' % redact(url), 'debug')
         request = lambda _: self._request.head(url, timeout=2, allow_redirects=True)
         request.url = url
 
         try:
             response = self._request_core(request, sequental=False)
+            if getattr(response, 'no_answer', False):
+                _no_answer_at[url] = time.monotonic()
+                raise _NoAnswer()
             if _is_cloudflare_iuam_challenge(response, allow_empty_body=True):
                 response = lambda: None
                 response.url = url
@@ -439,6 +466,8 @@ class Request(object):
                 response.url = url
                 response.status_code = 200
 
+        except _NoAnswer:
+            raise
         except:
             response = lambda: None
             response.url = url
@@ -460,19 +489,37 @@ class Request(object):
         return (response.url, response.status_code)
 
     def head(self, url):
-        return database.get(self._head, 12, url)
+        try:
+            return database.get(self._head, 12, url)
+        except _NoAnswer:      # raised, so no cache can keep it
+            return (_get_domain(url), NO_ANSWER)
 
     def find_url(self, urls):
-        for url in urls:
+        silent = []
+        for url in list(urls):
             (response_url, status_code) = self.head(url.base)
+            if status_code == NO_ANSWER:
+                tools.log('a4kScrapers: no answer from %s' % redact(url.base), 'notice')
+                silent.append(url)
+                continue
             if status_code != 200:
                 continue
 
             if response_url.endswith("/"):
                 response_url = response_url[:-1]
 
-            return UrlParts(base=response_url, search=url.search, default_search=url.default_search)
+            picked = UrlParts(base=response_url, search=url.search, default_search=url.default_search)
+            if silent:
+                # passed over, not dropped: a failed search moves FORWARD through this list, so they go to its end
+                # One address must not appear twice (a redirect can land on a later mirror): the walk finds an
+                # address by its first place in the list and would go round until Python gives up.
+                order = [picked if u is url else u for u in urls if u not in silent] + silent
+                urls[:] = [u for u in order if u is picked or u.base != picked.base]
+            return picked
 
+        # none answered the quick check: try the first anyway
+        if silent:
+            return UrlParts(base=_get_domain(silent[0].base), search=silent[0].search, default_search=silent[0].default_search)
         return None
 
     def get(self, url, headers={}, allow_redirects=True):
@@ -483,7 +530,7 @@ class Request(object):
             return None
 
         (url, status_code) = response
-        if status_code != 200:
+        if status_code not in (200, NO_ANSWER):   # no answer to the quick HEAD: still try, it may only be slow
             return None
 
         resolved_url = urlparse(url)

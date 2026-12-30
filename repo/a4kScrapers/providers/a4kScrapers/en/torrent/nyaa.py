@@ -27,6 +27,7 @@ Patch: Uses alternative_season / alternative_episode from Seren's anime
        enrichment to build correct queries for multi-cour anime.
 """
 
+import html as _html
 import json as _json
 import re
 import threading as _threading
@@ -233,8 +234,8 @@ def _fetch(request, query, sort='downloads', cancel_token=None):
             title_candidates = [l.strip() for l in links if l.strip() and len(l.strip()) > 4]
             if not title_candidates:
                 continue
-            # The torrent title is typically the longest anchor text
-            title = max(title_candidates, key=len)
+            # The torrent title is typically the longest anchor text; the page writes ' as &#39; and & as &amp;
+            title = _html.unescape(max(title_candidates, key=len))
 
             # Magnet
             mm = re.search(r'href="(magnet:\?[^"]+)"', row)

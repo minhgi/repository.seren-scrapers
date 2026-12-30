@@ -1,5 +1,7 @@
 # Changelog
 
+a4kScrapers 2.99.197 to 2.99.199 fix reported sizes and two site faults. Sizes written as GiB or MiB (AnimeTosho) are now read, as are Meteor's "29 seeders" seeder counts. MediaFusion gives the size of the whole torrent for a season or batch pack: such a pack is now marked as a pack when Seren can read its name, so the size is worked out per episode, and otherwise the average size per episode is shown. A site mirror that cannot be reached is now passed over for the next one (a slow one is still used), and nyaa.si titles no longer show `&#39;` or `&amp;`, which could drop a film with an apostrophe in its name.
+
 a4kScrapers 2.99.196 lets the AIOStreams (personal manifest) scraper use the TMDB season and episode numbers when a show has no IMDb id and the add-on that asks sends them (Prism does; Seren does not yet, so nothing changes for Seren today).
 
 a4kScrapers 2.99.195 makes the Stremio-style scrapers (Torrentio, Comet, MediaFusion, Meteor, AIOStreams) and DMM ask for every different season and episode number of an episode at the same time instead of one after the other, and a release that comes back more than once from one scraper is now listed once.

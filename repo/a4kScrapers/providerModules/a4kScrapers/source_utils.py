@@ -95,6 +95,7 @@ def de_string_size(size):
     try:
         if isinstance(size, int):
             return size
+        size = size.replace('iB', 'B')  # AnimeTosho writes GiB / MiB
         if 'TB' in size or 'TiB' in size:
             size = float(size.replace('TiB', '').replace('TB', '').replace(',', '.'))
             return int(size * 1024 * 1024)
