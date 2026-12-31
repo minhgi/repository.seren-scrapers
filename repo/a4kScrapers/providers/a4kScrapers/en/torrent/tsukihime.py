@@ -65,12 +65,20 @@ _RE_SEASON = re.compile(r'(?<![a-z0-9])season\s*(\d{1,2})(?![a-z0-9])', re.I)
 _RE_ORD    = re.compile(r'(?<![a-z0-9])(\d{1,2})(?:st|nd|rd|th)\s+season', re.I)
 
 
+# "Season 1-6", "Seasons 1 - 6"; not "Season 2 - 04", which is episode 4 of season 2
+_RE_S_SPAN = re.compile(r'(?<![a-z0-9])(?:season\s*(\d{1,2})(?:-|\s?~\s?|\s+to\s+)|seasons\s*(\d{1,2})\s*(?:-|~|to)\s*)(?:season\s*)?([1-9]\d?)(?![a-z0-9])', re.I)
+
+
 def _title_seasons(title):
     """Seasons a release title explicitly claims (S02E05, S2, S01-S02, Season 2, 2nd Season)."""
     found = set()
     for m in _RE_S_RNG.finditer(title):
         lo, hi = int(m.group(1)), int(m.group(2))
         if lo <= hi <= lo + 30:
+            found.update(range(lo, hi + 1))
+    for m in _RE_S_SPAN.finditer(title):
+        lo, hi = int(m.group(1) or m.group(2)), int(m.group(3))
+        if lo < hi <= lo + 30:
             found.update(range(lo, hi + 1))
     for rx in (_RE_SE_EP, _RE_S_ONLY, _RE_SEASON, _RE_ORD):
         for m in rx.finditer(title):

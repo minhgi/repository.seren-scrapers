@@ -874,12 +874,29 @@ _ANIME_MAIN_RE = re.compile(r'\b(?:s\d{1,2}(?:e\d+)?|seasons?|\d(?:st|nd|rd|th)|
 _ANIME_MOVIE_SLOT_RE = re.compile(r'\s-\s+(?:the )?movie\b')
 
 
+_ANIME_FILM_NUMBER_RE = re.compile(r'\b(?:movies?|films?)\b[ \])]*(?:-\s*)?(\d{1,2})(?:\s*[-~]\s*(\d{1,2}))?(?!\d)')
+
+
+def _anime_film_episode(text, simple_info):
+    """A show told as a series of films: its episodes run 40 minutes or more (Seren 4.0.10 sends 'runtime' in seconds, the shorter
+    of this episode and the show's usual one) and the release's film number, or film range, is this episode."""
+    try:
+        if int(simple_info.get('runtime') or 0) < 2400:
+            return False
+        episode = int(simple_info.get('episode_number') or 0)
+    except (TypeError, ValueError):
+        return False
+    return any(int(low) <= episode <= int(high or low) for low, high in _ANIME_FILM_NUMBER_RE.findall(text))
+
+
 def anime_side_content(release_title, simple_info):
     """True for a film, a specials pack or a recap series of the show: that word stands right after the show's name ("Movie 04",
     "Movies and Specials", "Memories - 04") or in place of the episode ("... - Movie"), and nothing says episodes are in it too."""
     if str(simple_info.get('season_number')) == '0':
         return False
     text = _ANIME_YEAR_RANGE_RE.sub(' ', _ANIME_NOISE_RE.sub(' ', release_title.lower()))
+    if _anime_film_episode(text, simple_info):
+        return False
     if _ANIME_MOVIE_SLOT_RE.search(text) and not re.search(r'\d', text[:_ANIME_MOVIE_SLOT_RE.search(text).start()]) \
             and not _ANIME_MAIN_RE.search(text):
         return True
