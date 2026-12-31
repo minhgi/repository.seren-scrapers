@@ -56,6 +56,12 @@ _SEASON_SUFFIX_RE = re.compile(r"(?:\s+(?:\d+(?:st|nd|rd|th)\s+season|(?:season|
 # so a show whose own name ends in a number keeps its aliases.
 _LATER_SEASON_WORDS_RE = re.compile(r"\s(?:[2-9](?:nd|rd|th)\s+season|(?:season|part|cour)\s+[2-9]|final\s+season)$")
 _LATER_SEASON_NUMBER_RE = re.compile(r"\s(?:[2-9]|ii|iii|iv)$")
+# A second cour of one season ("Part 2", "2nd Cour"): its count restarts, so no season pair is guessed for it
+_LATER_PART_RE = re.compile(r"\b(?:part|cour)\s+(?:[2-9]|ii|iii)\b|\b[2-9](?:nd|rd|th)\s+(?:part|cour)\b")
+# What fansubs put between the title and the episode: "S2 - 05", "Season 2 - 05", "2nd Season - 05", "II - 05", "2 - 05"
+_SEASON_MARK = r"(?:s0?([2-9])|season\s?0?([2-9])|([2-9])(?:nd|rd|th)\s+season|(ii|iii|iv)|([2-9]))"
+_ROMAN = {"ii": 2, "iii": 3, "iv": 4}
+_TECH_TAG_RE = re.compile(r"(?<!\d)(?:8|10)[ ._-]?bits?\b|(?<![\d.])(?:2\.0|5\.1|7\.1)(?!\d)", re.I)
 
 
 class sources:
@@ -208,7 +214,7 @@ class sources:
             source["package"] = "single"
         return source
 
-    def _run_queries(self, queries, simple_info, results):
+    def _run_queries(self, queries, simple_info, results, always=1):
         """Run queries sequentially, appending deduplicated sources to the caller's `results` list.
 
         Appending into the caller's list means a cancelled scrape (PreemptiveCancellation) still returns
@@ -217,7 +223,7 @@ class sources:
 
         sent = []
         for index, q in enumerate(queries):
-            if index and results and time.time() - self.start_time > _EXTRA_QUERY_BUDGET:
+            if index >= always and results and time.time() - self.start_time > _EXTRA_QUERY_BUDGET:
                 common.log(
                     f"a4kNewsgroups.easynews: budget reached, skipped {len(queries) - index} extra queries",
                     "info",
@@ -244,8 +250,97 @@ class sources:
         return results
 
     @staticmethod
-    def _romaji_query(anilist_id, absolute_number):
-        """"<romaji title> <absolute number>", the usual fansub naming; "" when the title cannot be had."""
+    def _number(value):
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return 0
+
+    @staticmethod
+    def _fansub_pair(simple_info, info=None):
+        """(season, episode) as fansubs number a later season of an anime, or None when there is none to search.
+
+        Trakt often files every season under season 1; Seren then gives the pair as alternative_season/episode.
+        None keeps the ordinary behaviour."""
+        if not simple_info.get("isanime"):
+            return None
+        number = sources._number
+        trakt = (info or {}).get("info") or {}  # Trakt's numbers; simple_info's may have been replaced by the pair
+        season = number(trakt.get("season")) or number(simple_info.get("season_number"))
+        episode = number(trakt.get("episode")) or number(simple_info.get("episode_number"))
+        alt_season = number(simple_info.get("alternative_season"))
+        alt_episode = number(simple_info.get("alternative_episode"))
+        # Trakt already files this as a later season: a guess that replaced it is not to be trusted
+        if season >= 2 and episode and number(simple_info.get("season_number")) != season:
+            return season, episode
+        if alt_season >= 2 and alt_episode and alt_season != season:
+            # A second cour filed under one season is not a second season
+            if season == 1 and number(simple_info.get("no_seasons")) >= 2:
+                return None
+            if number(simple_info.get("thetvdb_part")) >= 2:
+                return None
+            if any(_LATER_PART_RE.search(clean_title(a)) for a in simple_info.get("show_aliases", []) if a):
+                return None
+            return alt_season, alt_episode
+        if season >= 2 and episode:
+            return season, episode
+        return None
+
+    @staticmethod
+    def _season_marked(post_title, split, titles_cleaned, simple_info):
+        """True / False for a name that states its season before the episode ("Title S2 - 05"), else None."""
+        pair = simple_info.get("fansub_pair")
+        if not pair or re.search(r"s\d+ ?e\d+|season ?\d+ ?(?:episode|ep) ?\d+", split, re.I):
+            return None
+        bases = set(titles_cleaned) | {_LATER_SEASON_WORDS_RE.sub("", t) for t in titles_cleaned}
+        bases = sorted((t for t in bases if len(t) >= 3), key=len, reverse=True)
+        if not bases:
+            return None
+        match = re.search(
+            rf"(?:^|\s)({'|'.join(map(re.escape, bases))})\s+{_SEASON_MARK}\s+"
+            rf"(?:e(?:p(?:isode)?)?\s*)?(\d{{1,3}})(?:v\d)?(?:\s|$)",
+            split,
+            re.I,
+        )
+        if not match:
+            return None
+        base, lead = match.group(1), split[: match.start(1)].strip()
+        if lead and not sources._bracket_prefixed(post_title, f"{lead} {base}", base):
+            return None
+        short, word, ordinal, roman, bare, episode = match.groups()[1:]
+        season = int(short or word or ordinal or bare) if not roman else _ROMAN[roman.lower()]
+        episode = int(episode)
+        # "2nd Season - 29" is the running count; a small number is the episode inside that season, and where
+        # Trakt splits the seasons itself so is any number the season is long enough to hold
+        trakt_season = sources._number(simple_info.get("trakt_season") or simple_info.get("season_number"))
+        running = (
+            episode > 26
+            and episode == sources._number(simple_info.get("absolute_number"))
+            and (trakt_season < 2 or 0 < sources._number(simple_info.get("no_episodes")) < episode)
+        )
+        if season != pair[0] or not (episode == pair[1] or running):
+            return False
+        return not sources._not_this_episode(post_title, episode)
+
+    @staticmethod
+    def _not_this_episode(post_title, episode):
+        """True when the number read as the episode is a recap "05.5", the start of a batch "05 - 12",
+        or only a technical tag ("10 bit", "5.1"). Cleaning splits all of these into separate numbers."""
+        # The episode has to be there once the bit depth and audio channels are taken out
+        if not re.search(rf"(?<!\d)0*{episode}(?!\d)", _TECH_TAG_RE.sub(" ", post_title)):
+            return True
+        number = rf"(?<!\d)(?<!\d{{4}}-)0*{episode}"  # not the month of a date
+        batch_end = r"(?=\s*(?:$|[\[\(]|\.mkv|\.mp4|complete\b|batch\b|end\b|fin\b|\d{3,4}p))"
+        patterns = [
+            rf"{number}\.5(?!\d)",
+            rf"{number}(?:-|~)\d{{1,3}}(?![\dp])",
+            rf"{number}(?:v\d)?(?:\s*(?:-|~|\+|&|_)\s*|\s+to\s+)\d{{1,3}}(?!\d){batch_end}",
+        ]
+        return any(re.search(pattern, post_title, re.I) for pattern in patterns)
+
+    @staticmethod
+    def _romaji_title(anilist_id, known=()):
+        """The show's romaji title as fansubs write it; "" when it cannot be had."""
         if not anilist_id:
             return ""
         try:
@@ -261,7 +356,11 @@ class sources:
             common.log(f"a4kNewsgroups.easynews: no romaji title: {e}", "warning")
             return ""
         title = clean_title(_SEASON_SUFFIX_RE.sub("", romaji.replace("\u00d7", " x ")))
-        return f"{title} {absolute_number.zfill(2)}" if title else ""
+        # "... II" / "... 2" is dropped only when Seren also knows the title without it
+        number = _LATER_SEASON_NUMBER_RE.search(title)
+        if number and title[: number.start()] in known:
+            title = title[: number.start()]
+        return title
 
     @staticmethod
     def _alias_queries(primary_title, aliases, suffix):
@@ -302,13 +401,38 @@ class sources:
         season_ep = f"S{season_xx}E{episode_xx}"
         queries = [f'{show_title} {season_ep}']
 
+        pair = self._fansub_pair(simple_info, info)
+        trakt_season = ((info or {}).get("info") or {}).get("season")
+        simple_info = dict(simple_info, fansub_pair=pair, trakt_season=trakt_season)
+        anilist_id = simple_info.get("anilist_id")
+        known = {clean_title(a) for a in [show_title, *aliases] if a}
+        looked_up = []
+
+        def romaji():
+            if not looked_up:
+                looked_up.append(self._romaji_title(anilist_id, known))
+            return looked_up[0]
+
+        alias_suffix = season_ep
+        if pair:
+            number_xx = str(pair[1]).zfill(2)
+            alias_suffix = f"S{str(pair[0]).zfill(2)}E{number_xx}"
+            if alias_suffix != season_ep:
+                queries.append(f"{show_title} {alias_suffix}")
+            ordinal = {2: "2nd", 3: "3rd"}.get(pair[0], f"{pair[0]}th")
+
         # Absolute-number fallback for anime
         # (previously dead code — return was inside the for loop so this never ran)
         if is_anime and absolute_number:
             queries.append(f'{show_title} {absolute_number}')
             if str(absolute_number).isdigit():
-                anilist_id = simple_info.get("anilist_id")
-                queries.append(lambda: self._romaji_query(anilist_id, str(absolute_number)))
+                queries.append(lambda: f"{romaji()} {str(absolute_number).zfill(2)}" if romaji() else "")
+
+        # The fansub forms of a later season come after the running count, so a slow day still finds what it did before
+        if pair:
+            queries.append(lambda: f"{romaji() or show_title} S{pair[0]} {number_xx}")
+            queries.append(lambda: f"{romaji() or show_title} {ordinal} season {number_xx}")
+            queries.append(lambda: f"{romaji() or show_title} {number_xx}")
 
         # Bare E{xx} query: K-drama files often use "Show E01" without a season prefix.
         # Only for non-anime season-1 (bare E files have no season context).
@@ -316,10 +440,11 @@ class sources:
             queries.append(f'{show_title} E{episode_xx}')
 
         # Alias queries: enriched by Seren's AniList/MAL/Asian-drama title expansion
-        queries.extend(self._alias_queries(show_title, aliases, season_ep))
+        queries.extend(self._alias_queries(show_title, aliases, alias_suffix))
 
         try:
-            self._run_queries(queries, simple_info, sources)
+            # A later season has two numberings to ask for, each by show title and by number
+            self._run_queries(queries, simple_info, sources, 4 if pair else 1)
         except PreemptiveCancellation:
             return self._return_results("episode", sources, preemptive=True)
 
@@ -401,6 +526,10 @@ class sources:
         split = split.rstrip()
 
         if "show_title" in simple_info:
+            verdict = sources._season_marked(post_title, split, titles_cleaned, simple_info)
+            if verdict is not None:
+                return verdict
+
             data = re.search(episode_regex, split)
 
             if data is None:
@@ -475,16 +604,10 @@ class sources:
             for pos in [(2, 3), (4, 5), (6, 7)]:
                 if not any([None in (data[pos[0]], data[pos[1]])]):
                     numbers.append((int(data[pos[0]]), int(data[pos[1]])))
-            if numbers and not any(
-                [
-                    i
-                    == (
-                        int(simple_info["season_number"]),
-                        int(simple_info["episode_number"]),
-                    )
-                    for i in numbers
-                ]
-            ):
+            wanted = [(int(simple_info["season_number"]), int(simple_info["episode_number"]))]
+            if simple_info.get("fansub_pair"):
+                wanted.append(tuple(simple_info["fansub_pair"]))
+            if numbers and not any(i in wanted for i in numbers):
                 return False
             return True
         elif any([split == title for title in titles_cleaned]):
