@@ -257,6 +257,13 @@ class sources:
             return 0
 
     @staticmethod
+    def _running_episode(simple_info):
+        """The episode number of an anime numbered straight through all its seasons ("One Piece" S22E1150), else 0."""
+        episode = sources._number(simple_info.get("episode_number"))
+        running = sources._number(simple_info.get("absolute_number")) or episode
+        return episode if simple_info.get("isanime") and 99 < episode == running < 1900 else 0
+
+    @staticmethod
     def _fansub_pair(simple_info, info=None):
         """(season, episode) as fansubs number a later season of an anime, or None when there is none to search.
 
@@ -472,6 +479,9 @@ class sources:
             if str(absolute_number).isdigit():
                 queries.append(lambda: f"{romaji()} {str(absolute_number).zfill(2)}" if romaji() else "")
 
+        if season_xx != "01" and self._running_episode(simple_info):
+            queries.append(f"{show_title} S01E{episode_xx}")
+
         # The fansub forms of a later season come after the running count, so a slow day still finds what it did before
         if pair:
             queries.append(lambda: f"{romaji() or show_title} S{pair[0]} {number_xx}")
@@ -570,6 +580,10 @@ class sources:
         split = split.rstrip()
 
         if "show_title" in simple_info:
+            # "1150.5" is a recap special, however the name goes on to state it
+            running = sources._running_episode(simple_info)
+            if running and re.search(r"(?<!\d)%d(?![ .]5 ?[gmtGMT][iI]?[bB](?![a-zA-Z]))(?:\.5(?!\.?\d)|[ .]5(?=[ .\-]+[a-zA-Z]))" % running, post_title):
+                return False
             verdict = sources._season_marked(post_title, split, titles_cleaned, simple_info)
             if verdict is not None:
                 return verdict
@@ -608,13 +622,15 @@ class sources:
                     # e.g. "[RH] Danshi Koukousei no Nichijou - 01 [hash]" →
                     # clean → "rh danshi koukousei no nichijou 01 hash"
                     matched = False
+                    # Four digits only for a running count: elsewhere they are a year
+                    digits = 4 if sources._running_episode(simple_info) else 3
                     for t in bare_titles:
                         if not t or len(t) < 5:
                             continue
                         # "Title 2 - 05" is season 2 episode 5, not episode 2: a lone 2-9 with another number
                         # right after it names the sequel
                         m2 = re.search(
-                            rf'(?:^|\s){re.escape(t)}\s+(?![2-9]\s+\d{{1,3}}(?:v\d)?(?:\s|$))(\d{{1,3}})(?:\s|$)',
+                            rf'(?:^|\s){re.escape(t)}\s+(?![2-9]\s+\d{{1,3}}(?:v\d)?(?:\s|$))(\d{{1,{digits}}})(?:\s|$)',
                             split, re.I
                         )
                         if m2:
@@ -653,6 +669,9 @@ class sources:
             wanted = [(int(simple_info["season_number"]), int(simple_info["episode_number"]))]
             if simple_info.get("fansub_pair"):
                 wanted.append(tuple(simple_info["fansub_pair"]))
+            running = sources._running_episode(simple_info)
+            if running:
+                wanted.append((1, running))
             if numbers and not any(i in wanted for i in numbers):
                 return False
             return True
