@@ -551,7 +551,7 @@ class sources(core.DefaultSources):
                 pkg = core.source_utils.anime_filter_sources(
                     tags_rt, match_info, ep_zfill, ss_zfill, abs_zfill
                 )
-                if pkg is None or (found and not romaji.fits(rt, simple_info, found[0])):
+                if pkg is None or not romaji.fits(rt, simple_info, found[0] if found else None):
                     continue
             else:
                 if ep_filter(cleaned_rt):

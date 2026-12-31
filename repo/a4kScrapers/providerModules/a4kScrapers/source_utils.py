@@ -914,7 +914,7 @@ def anime_filter_sources(release_title, simple_info, ep_zfill, ss_zfill, abs_zfi
     _re_episode = re.compile(r'''(?ix)
         (?:^|[\s._-])(?:e(?:p)?\s?(\d{1,4})(?:v\d)?(?![a-z0-9]))   # E12, EP12, E12v2 (not a CRC tag such as 'e22812b7', 2.99.160)
         |
-        -\s?(\d{1,4})\b                          # - 12  (fansub dash)
+        -\s?(\d{1,4})(?:v\d)?\b                  # - 12, - 12v2  (fansub dash)
         |
         \b(?:episode|ep|e)\s?(\d{1,4})\b         # ep 03
         |

@@ -19,6 +19,7 @@ import threading as _threading
 import time as _time
 
 from providerModules.a4kScrapers import core
+from providerModules.a4kScrapers import romaji
 from providerModules.a4kScrapers import scraper_health as _health
 from providerModules.a4kScrapers.request import _circuit_is_open as _cb_open
 
@@ -318,6 +319,10 @@ class sources(core.DefaultSources):
             t.join()
 
         # ── Step 5: parse, deduplicate, classify ─────────────────────────
+        # The result filter also has to know the title AniList gives for an anime
+        japanese = romaji.search_title(simple_info) if is_anime else None
+        match_info = romaji.with_title(simple_info, japanese)
+
         seen_hashes = set()
         results = []
         for item in _parse_results(raw_combined):
@@ -338,9 +343,9 @@ class sources(core.DefaultSources):
                 # from the title and returns the correct package type, or None
                 # to discard (confirmed wrong episode/season/part).
                 pkg = core.source_utils.anime_filter_sources(
-                    tags_rt, simple_info, ep_zfill, ss_zfill, abs_zfill
+                    tags_rt, match_info, ep_zfill, ss_zfill, abs_zfill
                 )
-                if pkg is None:
+                if pkg is None or not romaji.fits(rt, simple_info, japanese):
                     continue
             else:
                 if ep_filter(cleaned_rt):

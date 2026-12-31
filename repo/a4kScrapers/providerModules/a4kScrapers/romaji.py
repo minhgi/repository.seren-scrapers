@@ -127,8 +127,15 @@ def with_title(simple_info, title):
     return dict(simple_info, show_aliases=list(simple_info.get('show_aliases') or []) + [title])
 
 
-_MARK = r'(?:(?:season[ .]?|s)0?(?P<s>\d)(?!\d)|(?P<o>\d)(?:st|nd|rd|th)[ .]season|(?P<r>ii|iii|iv)(?![a-z])|(?P<b>[2-9])(?=\s*-\s*\d))'
-_NUMBER = r'[\s\-]*(?:e(?:p(?:isode)?)?[ .]?)?(?P<n>\d{1,3})(?:v\d)?(?![a-z0-9])'
+_SEP = r'[\s:~\-]*(?:\((?P<y>(?:19|20)\d\d)(?:-\d{4})?\)[\s\-]*)?'
+_MARK = (r'[(\[]?(?:(?:season[ .]?|s)0?(?P<s>\d)(?!\d)|(?P<o>\d)(?:st|nd|rd|th)[ .]season|(?P<r>ii|iii|iv)(?![a-z])'
+         r'|(?P<b>[2-9])(?=\s*-\s*\d))[)\]]?')
+_SEASONS = r'[(\[]?(?:season[ .]?|s)0?\d[-~](?:s(?:eason)?[ .]?)?0?\d(?!\d)'
+_NUMBER = r'[\s\-]*[(\[]?(?:e(?:p(?:isode)?)?[ .]?)?(?P<n>\d{1,3})(?:v\d)?(?![a-z0-9])'
+_RANGE_RE = re.compile(u'\\s*(?:[-~\u2013+&]|to(?=\\s))\\s*(?:s\\d{1,2}\\s*)?(?:ep?\\s*)?(?P<to>\\d{1,3})(?![\\dp])')
+_MORE_RE = re.compile(u'\\s*(?:[-~\u2013+&,]|to\\s)\\s*(?:s(?:eason)?[ .]?)?\\d|.*\\b(?:s\\d|season|complete|collection)', re.S)
+# "10-bit" and "[12 Episodes]" are not episode numbers
+_TAG_RE = re.compile(r'\b(?:8|10|12)[ .\-]?bits?\b|\b\d{1,3}\s*(?:eps|episodes)\b')
 _ROMAN = {'ii': 2, 'iii': 3, 'iv': 4}
 
 
@@ -145,38 +152,124 @@ def _own_entry(simple_info, title):
     return any(clean_title(t.replace(u'\u00d7', ' x ')) == title for t in titles if t)
 
 
+def _names(simple_info, title):
+    """The searched title, the show's title and the AniList titles: the names a release may start with."""
+    known = _cleaned(simple_info)
+    found = {title or '', clean_title(simple_info.get('show_title') or '')}
+    for t in _titles.get(_int(simple_info.get('anilist_id'))) or ():
+        found.add(_base(clean_title(t.replace(u'\u00d7', ' x ')), known))
+    return [n for n in found if len(n) >= 3 and not n.isdigit()]
+
+
 def fits(release_title, simple_info, title):
-    """False when a release filed under the searched title is plainly one other episode.
+    """False when a release is plainly another episode, or a pack of one other season.
 
     The result filter is lenient about seasons, and searching the right title brings in every season's
-    releases. Only a single episode number right after the title is judged; packs are left to the filter."""
-    if not title:
+    releases. Only what follows one of the show's names is judged: a two-digit episode number, a range
+    that ends before the wanted episode, or a marker naming one other season. Anything else is kept."""
+    if not simple_info.get('isanime'):
         return True
-    name = release_title.lower().replace('_', ' ')
-    words = r'[\W_]+'.join(re.escape(w) for w in title.split())
-    match = re.search(words + r"[\s:~\-]*(?:\((?:19|20)\d\d\)[\s\-]*)?(?:" + _MARK + r')?' + _NUMBER, name)
-    if not match:
-        return True
-    # Fansubs pad episode numbers: a lone digit is a season or a pack ("Title 2 [BD]", "Season 1-2")
-    if len(match.group('n')) < 2:
-        return True
-    rest = name[match.end():]
-    if re.match(u'\\s*(?:[-~\u2013+&]|to(?=\\s))\\s*(?:s\\d{1,2}\\s*)?(?:ep?\\s*)?\\d{1,3}(?![\\dp])', rest):  # a batch, "01 - 24"
-        return True
-    if rest.startswith('.5'):
-        return False
+    name = re.sub(u"['\u2019`]", '', release_title.lower().replace('_', ' '))
+    name = _TAG_RE.sub(' ', name)
+    covered = []
+    for known in sorted(_names(simple_info, title), key=len, reverse=True):
+        words = r'[\W_]+'.join(re.escape(w) for w in known.split())
+        spans = [m.span() for m in re.finditer(r'(?<![a-z0-9])' + words + r'(?![a-z0-9])', name)]
+        inside = [s for s in spans if any(a <= s[0] and s[1] <= b for a, b in covered)]
+        covered += spans
+        if spans and len(inside) == len(spans):     # "To Love-Ru" within "Motto To Love-Ru"
+            continue
+        if not _fits_name(name, simple_info, known):
+            return False
+    return True
 
+
+def _marked(match):
+    digit = match.group('s') or match.group('o') or match.group('b')
+    return int(digit) if digit else _ROMAN.get(match.group('r'))
+
+
+def _entry_seasons(simple_info):
+    """The season numbers the AniList entry's own name states: "2nd Season", "Season 3", "Title 2", "II".
+
+    AniList and TVDB do not always count alike, so these are as right as Trakt's."""
+    found = set()
+    for full in _titles.get(_int(simple_info.get('anilist_id'))) or ():
+        name = clean_title(full or '')
+        for match in re.finditer(r'\b([2-9])(?:nd|rd|th) season\b|\bseason ([2-9])\b|\s([2-9]|ii|iii|iv)$', name):
+            mark = match.group(1) or match.group(2) or match.group(3)
+            found.add(_ROMAN.get(mark) or _int(mark))
+    return found
+
+
+def _also_wanted(rest, seasons, running):
+    """True when what follows also names the wanted season, or a range holding the running number:
+    "- 05 (Season 2)", "(01-24) + S2 (01-23)", "[01-24 + 25-47]"."""
+    for match in re.finditer(r'(?<![a-z0-9])(?:(?:season[ .]?|s)0?(\d)(?!\d)|(\d)(?:st|nd|rd|th)[ .]season)', rest):
+        if _int(match.group(1) or match.group(2)) in seasons:
+            return True
+    return any(int(low) <= running <= int(high) for low, high in
+               re.findall(r'(?<![\d.])(\d{1,3})\s*[-~+]\s*(\d{1,3})(?![\dp])', rest))
+
+
+def _fits_name(name, simple_info, title):
+    start = r'(?<![a-z0-9])' + r'[\W_]+'.join(re.escape(w) for w in title.split()) + _SEP
     season, episode = _int(simple_info.get('season_number')), _int(simple_info.get('episode_number'))
     alt = (_int(simple_info.get('alternative_season')), _int(simple_info.get('alternative_episode')))
     running = _int(simple_info.get('absolute_number'))
-    number = int(match.group('n'))
-    marked = match.group('s') or match.group('o') or match.group('b')
-    marked = int(marked) if marked else _ROMAN.get(match.group('r'))
-    if marked:
-        if (marked, number) in ((season, episode), alt):
+    # Seren wrote the entry's numbers over Trakt's: releases numbered under season 1 are still right
+    folded = alt[0] >= 2 and (season, episode) == alt
+
+    own = _entry_seasons(simple_info)
+    # The wanted season's numbers, when it is a later one
+    later_seasons = {n for n in own | {season, alt[0]} if n >= 2}
+    if re.search(start + _SEASONS, name):        # "S01-04", "Season 1~4": a set of seasons
+        return True
+    # An arc with a title of its own counts from 1; the show's own title, or an id still at the first entry, does not
+    first_entry = 0 < _int(simple_info.get('no_seasons')) < season
+    arc = title != clean_title(simple_info.get('show_title') or '') and not first_entry \
+        and _own_entry(simple_info, title)
+
+    match = re.search(start + '(?:' + _MARK + ')?' + _NUMBER, name)
+    if match and len(match.group('n')) < 2:      # fansubs pad episodes: a lone digit is a season or a pack
+        return True
+    if not match:                                # a season pack: only one that names a single other season
+        match = re.search(start + _MARK, name)
+        if not match or match.group('b') or _MORE_RE.match(name[match.end():]):
             return True
-        return marked in (season, alt[0]) and marked > 1 and number == running
+        if season == 1 and not alt[0] and episode > 12:      # Seren may not know the later season
+            return True
+        if folded and _marked(match) == 1:
+            return True
+        return _marked(match) in {season, alt[0]} | own
+
+    rest, number, marked = name[match.end():], int(match.group('n')), _marked(match)
+    other_year = bool(match.group('y')) and match.group('y') != str(simple_info.get('year'))
+    batch = _RANGE_RE.match(rest)
+    if batch:                                    # "- 01 ~ 24" ends before episode 29; "S2 - 01-10" stays
+        after = rest[batch.end():]
+        if _also_wanted(after, later_seasons, running):
+            return True
+        if marked:                               # "3rd Season - 01 ~ 25" is that season's pack
+            return (marked in {season, alt[0]} | own or (marked == 1 and folded)
+                    or (season == 1 and not alt[0] and episode > 12) or bool(_MORE_RE.match(after)))
+        if arc and number <= (alt[1] or episode) <= int(batch.group('to')):
+            return True
+        later = alt[0] >= 2 or season >= 2
+        return not (later and not other_year and number <= 1
+                    and number < int(batch.group('to')) < running and running > (alt[1] or episode))
+    if rest.startswith('.5'):
+        return False
+    if marked:
+        if marked == 1 and folded:
+            return number == running if running > episode else True
+        return (marked, number) in ((season, episode), alt) or (marked in own and number == (alt[1] or episode)) or (
+            marked in {season, alt[0]} | own and marked > 1 and number == running)
+    # A later season without a usable running number: nothing to judge an unmarked number by
+    if (season >= 2 or alt[0] >= 2) and running <= (alt[1] or episode):
+        return True
     if number == running or (season == 1 and not alt[0] and number == episode):
         return True
-    # An arc with a title of its own counts from 1 again
-    return _own_entry(simple_info, title) and number == (alt[1] or episode)
+    if other_year and number in (episode, alt[1]):   # "Title (2023) - 05": the year names the season
+        return True
+    return (arc and number == (alt[1] or episode)) or _also_wanted(rest, later_seasons, running)
