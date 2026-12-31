@@ -49,7 +49,7 @@ _EXTRA_QUERY_BUDGET = 8.0
 _REQUEST_TIMEOUT = (5, 15)
 # Seren's alias list holds an anime's romaji (Japanese) title among every other language, so it is asked for by id
 _ANILIST_URL = "https://graphql.anilist.co"
-_ANILIST_QUERY = "query($id:Int){Media(id:$id,type:ANIME){title{romaji}}}"
+_ANILIST_QUERY = "query($id:Int){Media(id:$id,type:ANIME){title{romaji english} episodes}}"
 _ANILIST_TIMEOUT = 3
 _SEASON_SUFFIX_RE = re.compile(r"(?:\s+(?:\d+(?:st|nd|rd|th)\s+season|(?:season|part|cour)\s+\d+|(?:the\s+)?final\s+season))+\s*$", re.I)
 # Titles that name a later season. A trailing 2-9 / II-IV only counts when the title without it is also known,
@@ -313,14 +313,40 @@ class sources:
         # "2nd Season - 29" is the running count; a small number is the episode inside that season, and where
         # Trakt splits the seasons itself so is any number the season is long enough to hold
         trakt_season = sources._number(simple_info.get("trakt_season") or simple_info.get("season_number"))
-        running = (
-            episode > 26
-            and episode == sources._number(simple_info.get("absolute_number"))
-            and (trakt_season < 2 or 0 < sources._number(simple_info.get("no_episodes")) < episode)
-        )
+        # A number the season cannot hold is the running count. Its length: Trakt's where Trakt splits the seasons,
+        # else the later AniList entry's, else no season is assumed to be longer than 26
+        if trakt_season >= 2:
+            length = sources._number(simple_info.get("no_episodes"))
+        else:
+            length = sources._number(simple_info.get("entry_length")) or 26
+        running = 0 < length < episode and episode == sources._number(simple_info.get("absolute_number"))
         if season != pair[0] or not (episode == pair[1] or running):
             return False
         return not sources._not_this_episode(post_title, episode)
+
+    @staticmethod
+    def _named_entry(post_title, split, simple_info):
+        """True for the episode written under the later entry's own name: "Title The Final Season - 05"."""
+        names = simple_info.get("entry_names")
+        episode = sources._number(simple_info.get("alternative_episode"))
+        if not names or not episode:
+            return False
+
+        def plain(text):
+            return re.sub(r"\bthe (?=final season\b)", "", text)
+
+        text = plain(split)
+        for name in sorted({plain(n) for n in names}, key=len, reverse=True):
+            match = re.search(
+                rf"(?:^|\s){re.escape(name)}\s+(?:e(?:p(?:isode)?)?\s*)?(\d{{1,3}})(?:v\d)?(?:\s|$)", text, re.I
+            )
+            if not match or int(match.group(1)) != episode:
+                continue
+            lead = text[: match.start()].strip()
+            if lead and not sources._bracket_prefixed(post_title, f"{lead} {name}", name):
+                continue
+            return not sources._not_this_episode(post_title, episode)
+        return False
 
     @staticmethod
     def _not_this_episode(post_title, episode):
@@ -339,8 +365,9 @@ class sources:
         return any(re.search(pattern, post_title, re.I) for pattern in patterns)
 
     @staticmethod
-    def _romaji_title(anilist_id, known=()):
-        """The show's romaji title as fansubs write it; "" when it cannot be had."""
+    def _romaji_title(anilist_id, known=(), entry=None):
+        """The show's romaji title as fansubs write it; "" when it cannot be had.
+        `entry`, when given, also receives AniList's full titles and episode count."""
         if not anilist_id:
             return ""
         try:
@@ -349,7 +376,10 @@ class sources:
                 json={"query": _ANILIST_QUERY, "variables": {"id": int(anilist_id)}},
                 timeout=_ANILIST_TIMEOUT,
             )
-            romaji = response.json()["data"]["Media"]["title"]["romaji"] or ""
+            media = response.json()["data"]["Media"]
+            romaji = media["title"]["romaji"] or ""
+            if entry is not None:
+                entry.update(romaji=romaji, english=media["title"].get("english"), episodes=media.get("episodes"))
         except PreemptiveCancellation:
             raise
         except Exception as e:
@@ -408,9 +438,23 @@ class sources:
         known = {clean_title(a) for a in [show_title, *aliases] if a}
         looked_up = []
 
+        # A later entry Seren confirmed: the id is that entry's own, so its full name and length can be used
+        later_entry = self._number(simple_info.get("alternative_season")) >= 2 and (
+            self._number(simple_info.get("season_number")) == self._number(trakt_season)
+        )
+
         def romaji():
             if not looked_up:
-                looked_up.append(self._romaji_title(anilist_id, known))
+                entry = {}
+                looked_up.append(self._romaji_title(anilist_id, known, entry))
+                if later_entry:
+                    # A sequel told apart only by a symbol ("Title!!", "Title?") cleans to the first season's name
+                    full = [t.replace("\u00d7", " x ").replace("\u2019", "'") for t in (entry.get("romaji"), entry.get("english")) if t]
+                    names = set()
+                    if not any(re.search(r"[!?*+]|[^\x00-\x7f\u2013\u2014]|[^\w\s)\]]\s*$", t) for t in full):
+                        names = {clean_title(t) for t in full}
+                    simple_info["entry_names"] = sorted(n for n in names if len(n) >= 3 and n != show_title)
+                    simple_info["entry_length"] = entry.get("episodes") or 0
             return looked_up[0]
 
         alias_suffix = season_ep
@@ -529,6 +573,8 @@ class sources:
             verdict = sources._season_marked(post_title, split, titles_cleaned, simple_info)
             if verdict is not None:
                 return verdict
+            if sources._named_entry(post_title, split, simple_info):
+                return True
 
             data = re.search(episode_regex, split)
 
