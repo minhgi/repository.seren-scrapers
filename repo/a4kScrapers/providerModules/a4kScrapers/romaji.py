@@ -12,7 +12,7 @@ import time
 
 import requests
 
-from .source_utils import clean_title, tools
+from .source_utils import clean_title, running_episode, tools
 from .utils import database
 
 _URL = 'https://graphql.anilist.co'
@@ -161,6 +161,34 @@ def _names(simple_info, title):
     return [n for n in found if len(n) >= 3 and not n.isdigit()]
 
 
+_COUNT_NOISE_RE = re.compile(r'(?<![a-z0-9])(?:\d{3,4}\s?x\s?\d{3,4}|[hx][ .]?26[45]|(?:19|20)\d\d|(?:vol(?:ume)?s?|chapters?|ch)[ .]*\d+|\d+\s*(?:eps|episodes|kbps|fps)|\d+(?:\.\d+)?\s*[gm]i?b|(?:flac|aac|ac3|eac3|ddp?|opus|mp3)[ .]*\d{3}|(?:hevc|avc)[ .-]*26[45]|\d+\s*of\s*\d+)(?![a-z0-9])')
+# "[Group 777]" names a group
+_COUNT_TAG_RE = re.compile(r'\[(?!(?:e|ep|episode)[ .])[a-z]{3,}[ .]\d{3,4}\]')
+_COUNT_RE = re.compile(r'(?<![a-z0-9.])(?:s\d{1,2}\s?)?(?:e(?:p(?:isodes?)?)?[ .]?)?(\d{3,4})(?:v\d)?(?![a-z0-9])(\.5)?')
+_COUNT_RANGE_RE = re.compile(u'(?<![a-z0-9.])(?:s\\d{1,2}\\s?)?(?:e(?:p(?:isodes?)?)?[ .]?)?(\\d{1,4})\\s*(?:->|\\.\\.|[-~\u2013\u2014\uff5e]|(?:to|thru|until)(?=\\s))\\s*(?:s\\d{1,2}\\s?)?(?:ep?[ .]?)?(\\d{3,4})(?![a-z0-9])')
+_COUNT_OPEN_RE = re.compile(r'(?<![a-z0-9.])(\d{3,4})\s*(?:\+|[-~]\s*(?:[\])]|$|ongoing|current))')
+_RESOLUTIONS = (480, 540, 576, 720, 810, 1080, 1440, 2160)
+
+
+def _fits_count(name, names, running):
+    """For a show numbered straight through: True / False when the release states an episode number or a range, else None."""
+    if re.search(r'(?<![0-9])%d[ .]5(?![ .]?[gmt]i?b(?![a-z]))(?=[ .\-]+[a-z])' % running, name):      # "S01E1150.5", a recap special
+        return False
+    text = _COUNT_TAG_RE.sub(' ', _COUNT_NOISE_RE.sub(' ', name))
+    ranges = [(int(a), int(b)) for a, b in _COUNT_RANGE_RE.findall(text) if int(a) < int(b)]
+    ranges += [(1, int(b)) for b in re.findall(r'up to (\d{3,4})', text)]
+    if any(a <= running <= b for a, b in ranges) or any(int(a) <= running for a in _COUNT_OPEN_RE.findall(text)):
+        return True
+    # Single numbers count only after the show's name: a group tag may hold one
+    ends = [m.end() for n in names for m in re.finditer(
+        r'(?<![a-z0-9])' + r'[\W_]+'.join(re.escape(w) for w in n.split()) + r'(?![a-z0-9])', text)]
+    found = [(int(n), half) for n, half in _COUNT_RE.findall(text[min(ends):] if ends else text)]
+    found = [(n, half) for n, half in found if n not in _RESOLUTIONS or n == running]
+    if (running, '') in found:
+        return True
+    return False if ranges or found else None
+
+
 def fits(release_title, simple_info, title):
     """False when a release is plainly another episode, or a pack of one other season.
 
@@ -171,6 +199,12 @@ def fits(release_title, simple_info, title):
         return True
     name = re.sub(u"['\u2019`]", '', release_title.lower().replace('_', ' '))
     name = _TAG_RE.sub(' ', name)
+    running = running_episode(simple_info)
+    if str(simple_info.get('alternative_season') or '') not in ('', str(simple_info.get('season_number'))):
+        running = 0
+    stated = _fits_count(name, _names(simple_info, title), running) if running else None
+    if stated is not None:
+        return stated
     covered = []
     for known in sorted(_names(simple_info, title), key=len, reverse=True):
         words = r'[\W_]+'.join(re.escape(w) for w in known.split())

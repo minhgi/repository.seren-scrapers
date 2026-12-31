@@ -453,6 +453,8 @@ class sources(core.DefaultSources):
             ep_or = '"- %s"|"- %s"|"S%sE%s"' % (abs_zfill, ep_zfill, ss_zfill, ep_zfill)
         else:
             ep_or = '"- %s"|"S%sE%s"' % (ep_zfill, ss_zfill, ep_zfill)
+            if ss_zfill != '01' and core.source_utils.running_episode(simple_info):
+                ep_or += '|"S01E%s"' % ep_zfill
 
         primary_query = '%s %s' % (show_title, ep_or)
 

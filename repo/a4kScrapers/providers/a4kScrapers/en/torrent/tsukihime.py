@@ -311,7 +311,8 @@ class sources(core.DefaultSources):
 
             rt = item['title']
             seasons = _title_seasons(rt)
-            if seasons and s_int not in seasons and not (flat_rx and flat_rx.search(rt)):
+            if (seasons and s_int not in seasons and not (flat_rx and flat_rx.search(rt))
+                    and not (seasons == {1} and core.source_utils.running_episode(simple_info))):
                 continue
             tags_rt = core.source_utils.clean_tags(rt)
             pkg = core.source_utils.anime_filter_sources(

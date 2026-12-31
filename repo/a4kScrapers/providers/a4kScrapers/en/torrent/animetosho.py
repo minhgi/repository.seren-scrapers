@@ -359,6 +359,9 @@ class sources(core.DefaultSources):
             # abs == ep (season 1, no cour correction needed)
             ep_or = '"- %s"|"S%sE%s"' % (ep_zfill, ss_zfill, ep_zfill)
 
+        if ss_zfill != '01' and core.source_utils.running_episode(simple_info):
+            ep_or += '|"S01E%s"' % ep_zfill
+
         primary_query = '%s %s' % (_sphinx_clean(show_title), ep_or)
 
         # Batch/pack query — episode-range formats only for completed shows

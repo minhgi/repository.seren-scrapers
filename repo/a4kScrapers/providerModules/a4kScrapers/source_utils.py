@@ -857,6 +857,50 @@ def anime_title_matches(release_title, simple_info):
         return True
 
 
+def running_episode(simple_info):
+    """The episode number of a show numbered straight through all its seasons ("One Piece" S22E1150 is episode 1150), else 0.
+    Every number on its releases is then that running number, whatever season they state."""
+    try:
+        episode = int(simple_info.get('episode_number') or 0)
+        running = int(simple_info.get('absolute_number') or episode)
+    except (TypeError, ValueError):
+        return 0
+    return episode if 99 < episode == running < 1900 else 0
+
+
+_ANIME_SIDE_RE = re.compile(r'(?:the )?(?:(?:movies?|films?|specials)\b(?: (?:plus|and) (?:the )?(?:movies?|films?|specials?|ovas?)\b)*|memories(?= \d))(?: \d{1,2}\b(?: \d{1,2}\b)?)?')
+# Anything here says the release (also) holds regular episodes
+_ANIME_MAIN_RE = re.compile(r'\b(?:s\d{1,2}(?:e\d+)?|seasons?|\d(?:st|nd|rd|th)|series|tv|eps?|e\d+|ep\d+|episodes? \d+|\d+ (?:eps|episodes))\b|(?<!\d)\d{1,4} ?[-~] ?\d{1,4}(?!\d)')
+_ANIME_MOVIE_SLOT_RE = re.compile(r'\s-\s+(?:the )?movie\b')
+
+
+def anime_side_content(release_title, simple_info):
+    """True for a film, a specials pack or a recap series of the show: that word stands right after the show's name ("Movie 04",
+    "Movies and Specials", "Memories - 04") or in place of the episode ("... - Movie"), and nothing says episodes are in it too."""
+    if str(simple_info.get('season_number')) == '0':
+        return False
+    text = _ANIME_YEAR_RANGE_RE.sub(' ', _ANIME_NOISE_RE.sub(' ', release_title.lower()))
+    if _ANIME_MOVIE_SLOT_RE.search(text) and not re.search(r'\d', text[:_ANIME_MOVIE_SLOT_RE.search(text).start()]) \
+            and not _ANIME_MAIN_RE.search(text):
+        return True
+    marked = re.sub(r'[+&,]', ' plus ', text)
+    title = _anime_norm_name(marked)
+    names = anime_show_name_forms(simple_info.get('show_title'), simple_info.get('show_aliases'))[0]
+    # Known names that hold such a word themselves: the word tells nothing about this show
+    if any(re.search(r'\b(?:movies?|films?|specials|memories)\b', n) and n in title for n in names):
+        return False
+    for name in sorted(names, key=len, reverse=True):
+        found = re.search(r'(?<![^ ])%s(?: (?:%s))*(?= )' % (re.escape(name), '|'.join(map(re.escape, names))), title)
+        if not found:
+            continue
+        side = _ANIME_SIDE_RE.match(title[found.end():].strip())
+        if side:
+            # "Movies 01-14" are the films' own numbers; every other range or season means episodes
+            rest = re.sub(r'(?:movies?|films?|specials|memories)[ \])]*(?:-\s*)?\d{1,2}(?:\s*[-~]\s*\d{1,2})?(?!\d)', ' ', text)
+            return not _ANIME_MAIN_RE.search(rest)
+    return False
+
+
 def anime_filter_sources(release_title, simple_info, ep_zfill, ss_zfill, abs_zfill=None):
     """
     Classify an anime torrent by extracting season, episode, and part/cour
@@ -890,6 +934,10 @@ def anime_filter_sources(release_title, simple_info, ep_zfill, ss_zfill, abs_zfi
     if not anime_title_matches(release_title, simple_info):
         tools.log('a4kScrapers animetitle]: dropped, not this show: %s' % release_title, 'debug')
         return None
+    if anime_side_content(release_title, simple_info):
+        tools.log('a4kScrapers animetitle]: dropped, film or specials: %s' % release_title, 'debug')
+        return None
+    running = running_episode(simple_info)
 
     # A year right after a numeric show name ('86 2021 - 12 end') is not an episode number (a4kScrapers 2.99.155)
     for _num_name in anime_show_numeric_names((simple_info or {}).get('show_title'), (simple_info or {}).get('show_aliases')):
@@ -970,6 +1018,11 @@ def anime_filter_sources(release_title, simple_info, ep_zfill, ss_zfill, abs_zfi
         ep_num = int(se.group(1))
         if ep_num not in extracted_parts:
             extracted_episode = ep_num
+        # 'S01E1144-E1155' is a batch
+        batch = re.match(r'(?:\s*[-~]\s*(?:s\d{1,2})?ep?|[-~](?!(?:480|576|720|1080)(?!\d)))(\d{3,4})(?![a-z0-9])', title_no_parts[se.end():]) if running else None
+        if batch and ep_num < int(batch.group(1)):
+            extracted_episode, ep_is_range = None, True
+            range_start, range_end = ep_num, int(batch.group(1))
 
     # Priority 2: explicit batch range "01-12" or "01~12"
     if extracted_episode is None:
@@ -1038,6 +1091,9 @@ def anime_filter_sources(release_title, simple_info, ep_zfill, ss_zfill, abs_zfi
         or (req_season == 1 and simple_info.get('alternative_season'))
         or str(thetvdb_season) in ('0', 'a')
     )
+    # 'S01E1150' / 'S01 (1144-1155)' of a show numbered straight through: the number says it, not the season
+    if running and set(extracted_seasons) == {1}:
+        skip_season = extracted_episode == running or (ep_is_range and range_start <= running <= range_end)
     if not skip_season and extracted_seasons:
         if req_season not in extracted_seasons:
             return None  # Wrong season — discard
