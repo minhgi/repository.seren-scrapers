@@ -17,6 +17,7 @@ import threading as _threading
 import time as _time
 
 from providerModules.a4kScrapers import core
+from providerModules.a4kScrapers import romaji
 
 # animetosho.org froze updates on 2026-05-09 and its feed/storage server shuts down
 # in Oct 2026.  animetosho.net ("Anime Tosho NEW", also reached via animetosho.xyz)
@@ -381,21 +382,16 @@ class sources(core.DefaultSources):
         best_romaji = None
         show_first_word = show_title.split()[0] if show_title else ''
 
-        # Pass 1: ASCII alias with different first word
-        for a in aliases:
-            if not _is_ascii(a):
-                continue
-            ca = core.source_utils.clean_title(a)
-            if ca and ca.lower() != show_title.lower() and len(ca) > 4:
-                ca_first = ca.split()[0] if ca else ''
-                if is_anime and ca_first == show_first_word:
-                    continue
-                best_romaji = ca
-                alias_queries.append('%s %s' % (_sphinx_clean(ca), ep_or))
-                break
-        # Pass 2 fallback: any different first word
-        if not best_romaji:
+        japanese = romaji.search_title(simple_info)  # None: not known, pick from the aliases
+        if japanese is not None:
+            best_romaji = japanese or None
+            if best_romaji:
+                alias_queries.append('%s %s' % (_sphinx_clean(best_romaji), ep_or))
+        else:
+            # Pass 1: ASCII alias with different first word
             for a in aliases:
+                if not _is_ascii(a):
+                    continue
                 ca = core.source_utils.clean_title(a)
                 if ca and ca.lower() != show_title.lower() and len(ca) > 4:
                     ca_first = ca.split()[0] if ca else ''
@@ -404,6 +400,17 @@ class sources(core.DefaultSources):
                     best_romaji = ca
                     alias_queries.append('%s %s' % (_sphinx_clean(ca), ep_or))
                     break
+            # Pass 2 fallback: any different first word
+            if not best_romaji:
+                for a in aliases:
+                    ca = core.source_utils.clean_title(a)
+                    if ca and ca.lower() != show_title.lower() and len(ca) > 4:
+                        ca_first = ca.split()[0] if ca else ''
+                        if is_anime and ca_first == show_first_word:
+                            continue
+                        best_romaji = ca
+                        alias_queries.append('%s %s' % (_sphinx_clean(ca), ep_or))
+                        break
 
         # ── Anime season-qualified queries ────────────────────────────────
         if is_anime and alt_season and int(alt_season) > 1:
@@ -470,6 +477,7 @@ class sources(core.DefaultSources):
             t.join()
 
         # ── Deduplicate and classify ──────────────────────────────────────────
+        match_info = romaji.with_title(simple_info, japanese)
         seen_hashes = set()
         results     = []
         for item in all_raw:
@@ -490,9 +498,9 @@ class sources(core.DefaultSources):
                 # from the title and returns the correct package type, or None
                 # to discard (confirmed wrong episode/season/part).
                 pkg = core.source_utils.anime_filter_sources(
-                    tags_rt, simple_info, ep_zfill, ss_zfill, abs_zfill
+                    tags_rt, match_info, ep_zfill, ss_zfill, abs_zfill
                 )
-                if pkg is None:
+                if pkg is None or not romaji.fits(rt, simple_info, japanese):
                     continue
             else:
                 if ep_filter(cleaned_rt):

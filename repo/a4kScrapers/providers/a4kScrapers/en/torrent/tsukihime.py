@@ -27,6 +27,7 @@ import threading as _threading
 import time as _time
 
 from providerModules.a4kScrapers import core
+from providerModules.a4kScrapers import romaji
 from providerModules.a4kScrapers import scraper_health as _health
 from providerModules.a4kScrapers.request import _circuit_is_open as _cb_open
 
@@ -216,15 +217,19 @@ class sources(core.DefaultSources):
         # Best ASCII romaji alias with a different first word (e.g. "Sousou no Frieren").
         best_romaji = None
         first_word = show_title.split()[0] if show_title else ''
-        for a in aliases:
-            if not _is_ascii(a):
-                continue
-            ca = core.source_utils.clean_title(a)
-            if ca and ca.lower() != show_title.lower() and len(ca) > 4:
-                if (ca.split() or [''])[0] == first_word:
+        japanese = romaji.search_title(simple_info)  # None: not known, pick from the aliases
+        if japanese is not None:
+            best_romaji = japanese or None
+        else:
+            for a in aliases:
+                if not _is_ascii(a):
                     continue
-                best_romaji = ca
-                break
+                ca = core.source_utils.clean_title(a)
+                if ca and ca.lower() != show_title.lower() and len(ca) > 4:
+                    if (ca.split() or [''])[0] == first_word:
+                        continue
+                    best_romaji = ca
+                    break
 
         # ── Build tasks ──────────────────────────────────────────────────
         queries = [
@@ -292,6 +297,7 @@ class sources(core.DefaultSources):
                 and (orig_s, orig_e) != (season, episode)):
             flat_rx = re.compile(r'(?<![a-z0-9])s0*%s\s*e0*%s(?![0-9])' % (orig_s, orig_e), re.I)
 
+        match_info = romaji.with_title(simple_info, japanese)
         seen_hashes = set()
         results = []
         for item in raw_combined:
@@ -309,9 +315,9 @@ class sources(core.DefaultSources):
                 continue
             tags_rt = core.source_utils.clean_tags(rt)
             pkg = core.source_utils.anime_filter_sources(
-                tags_rt, simple_info, ep_zfill, ss_zfill, abs_zfill
+                tags_rt, match_info, ep_zfill, ss_zfill, abs_zfill
             )
-            if not pkg:
+            if not pkg or not romaji.fits(rt, simple_info, japanese):
                 continue
 
             results.append({

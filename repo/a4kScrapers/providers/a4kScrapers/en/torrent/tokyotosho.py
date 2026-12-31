@@ -25,6 +25,7 @@ from html import unescape as _unescape
 import requests
 
 from providerModules.a4kScrapers import core
+from providerModules.a4kScrapers import romaji as _romaji
 from providerModules.a4kScrapers import request as _rq
 
 _SCRAPER_NAME = 'tokyotosho'
@@ -298,13 +299,17 @@ class sources(core.DefaultSources):
         # One romaji alias: ASCII, and not starting with the same word as the title
         romaji = None
         first_word = show_title.split()[0] if show_title else ''
-        for alias in simple_info.get('show_aliases', []):
-            if not _is_ascii(alias):
-                continue
-            cleaned = core.source_utils.clean_title(alias)
-            if cleaned and len(cleaned) > 4 and cleaned.split()[0] != first_word:
-                romaji = cleaned
-                break
+        japanese = _romaji.search_title(simple_info)  # None: not known, pick from the aliases
+        if japanese is not None:
+            romaji = japanese or None
+        else:
+            for alias in simple_info.get('show_aliases', []):
+                if not _is_ascii(alias):
+                    continue
+                cleaned = core.source_utils.clean_title(alias)
+                if cleaned and len(cleaned) > 4 and cleaned.split()[0] != first_word:
+                    romaji = cleaned
+                    break
 
         if not show_title:
             return []
@@ -314,6 +319,7 @@ class sources(core.DefaultSources):
         queries.append('%s S%sE%s' % (show_title, season.zfill(2), ep_zfill))
         queries.append('%s batch' % show_title)
 
+        match_info = _romaji.with_title(simple_info, japanese)
         raw = []
         for query in queries[:_MAX_REQUESTS]:
             if self._cancellation_token.is_cancellation_requested:
@@ -333,7 +339,7 @@ class sources(core.DefaultSources):
             seen.add(item['hash'])
             package = core.source_utils.anime_filter_sources(
                 core.source_utils.clean_tags(item['title']),
-                simple_info, ep_zfill, season_zfill, abs_zfill)
-            if package:
+                match_info, ep_zfill, season_zfill, abs_zfill)
+            if package and _romaji.fits(item['title'], simple_info, japanese):
                 results.append(self._result(item, package))
         return results

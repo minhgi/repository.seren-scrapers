@@ -6,7 +6,7 @@ Uses the same OR query format as Otaku Testing 5.2.x:
   Primary:  show "- 01"|"S01E01"  (sorted by downloads)
   Pack:     show "Batch"|"Complete Series"|"Season N"|"Sxx"|... (also covers
             plain season packs — "Season N"/"Sxx" are already in this list)
-  Alias:    romaji_title "- 01"|"S01E01"
+  Alias:    romaji_title "- 01"|"S01E01" (the title AniList gives for the show)
 
 nyaa.si robots.txt (User-agent: *): "Crawl-delay: 5", "Disallow: /download".
 Every request this scraper makes (episode AND movie lookups) is spaced
@@ -34,6 +34,7 @@ import threading as _threading
 import time as _time
 
 from providerModules.a4kScrapers import core
+from providerModules.a4kScrapers import romaji
 from providerModules.a4kScrapers import scraper_health as _health
 from providerModules.a4kScrapers.request import _circuit_is_open as _cb_open
 from providerModules.a4kScrapers.utils import database as _db
@@ -303,6 +304,10 @@ class sources(core.DefaultSources):
             if _routes_open():
                 self._nyaa_failed = True
                 break
+            if callable(q):
+                q = q()
+                if not q:
+                    continue
             self._nyaa_sent.append(q)
             items = _fetch(self._request, q, sort, self._cancellation_token)
             if items is None and self._cancellation_token.is_cancellation_requested:
@@ -505,12 +510,23 @@ class sources(core.DefaultSources):
         # episodes: these keep 94% of the releases the old 5-query set found (99%
         # of those with >= 5 seeders); the show-level search and the unsorted
         # second page added little and made nyaa miss Seren's Tier 1 cut-off.
-        queries = [(primary_query, 'downloads')]
-        if best_romaji:
-            queries.append(('%s %s' % (best_romaji, ep_or), 'downloads'))
-        queries.append((pack_query, 'seeders'))
+        picked, found = [], []
+
+        def alias_query():
+            # Looked up only when this search is due, so it is spent inside the crawl delay
+            title = romaji.search_title(simple_info)
+            found.append(title)
+            if title is None:
+                title = best_romaji
+            if not title:
+                return ''
+            picked.append(title)
+            return '%s %s' % (title, ep_or)
+
+        queries = [(primary_query, 'downloads'), (alias_query, 'downloads'), (pack_query, 'seeders')]
         batches = self._nyaa_queries(queries)
         all_raw = [it for b in batches if b for it in b]
+        match_info = romaji.with_title(simple_info, picked[0]) if picked else simple_info
 
         # ── Deduplicate and classify ────────────────────────────────────────
         seen_hashes = set()
@@ -533,9 +549,9 @@ class sources(core.DefaultSources):
                 # from the title and returns the correct package type, or None
                 # to discard (confirmed wrong episode/season/part).
                 pkg = core.source_utils.anime_filter_sources(
-                    tags_rt, simple_info, ep_zfill, ss_zfill, abs_zfill
+                    tags_rt, match_info, ep_zfill, ss_zfill, abs_zfill
                 )
-                if pkg is None:
+                if pkg is None or (found and not romaji.fits(rt, simple_info, found[0])):
                     continue
             else:
                 if ep_filter(cleaned_rt):

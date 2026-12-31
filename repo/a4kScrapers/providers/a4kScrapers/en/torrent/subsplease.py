@@ -40,6 +40,7 @@ import threading as _threading
 import time as _time
 
 from providerModules.a4kScrapers import core
+from providerModules.a4kScrapers import romaji
 from providerModules.a4kScrapers import scraper_health as _health
 from providerModules.a4kScrapers.request import _circuit_is_open as _cb_open
 
@@ -241,17 +242,23 @@ class sources(core.DefaultSources):
 
         best_romaji = None
         show_first_word = show_title.split()[0] if show_title else ''
-        for a in aliases:
-            if not _is_ascii(a):
-                continue
-            ca = core.source_utils.clean_title(a)
-            if ca and ca.lower() != show_title.lower() and len(ca) > 4:
-                ca_first = ca.split()[0] if ca else ''
-                if is_anime and ca_first == show_first_word:
+        japanese = romaji.search_title(simple_info)  # None: not known, pick from the aliases
+        if japanese is not None:
+            best_romaji = japanese or None
+            if best_romaji:
+                queries.append(best_romaji)
+        else:
+            for a in aliases:
+                if not _is_ascii(a):
                     continue
-                best_romaji = ca
-                queries.append(ca)
-                break
+                ca = core.source_utils.clean_title(a)
+                if ca and ca.lower() != show_title.lower() and len(ca) > 4:
+                    ca_first = ca.split()[0] if ca else ''
+                    if is_anime and ca_first == show_first_word:
+                        continue
+                    best_romaji = ca
+                    queries.append(ca)
+                    break
 
         # ── Fire queries sequentially (throttled) ─────────────────────────
         ep_filter = core.source_utils.get_filter_single_episode_fn(simple_info)
@@ -269,6 +276,7 @@ class sources(core.DefaultSources):
             all_raw.extend(items)
 
         # ── Deduplicate and classify ──────────────────────────────────────
+        match_info = romaji.with_title(simple_info, japanese)
         seen_hashes = set()
         results     = []
         for item in all_raw:
@@ -284,9 +292,9 @@ class sources(core.DefaultSources):
 
             if is_anime:
                 pkg = core.source_utils.anime_filter_sources(
-                    tags_rt, simple_info, ep_zfill, str(simple_info.get('season_number', '1')).zfill(2), abs_zfill
+                    tags_rt, match_info, ep_zfill, str(simple_info.get('season_number', '1')).zfill(2), abs_zfill
                 )
-                if pkg is None:
+                if pkg is None or not romaji.fits(rt, simple_info, japanese):
                     continue
             else:
                 if ep_filter(cleaned_rt):
